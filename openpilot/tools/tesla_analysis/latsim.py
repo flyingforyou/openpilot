@@ -92,12 +92,13 @@ def load(seg):
   rl = f'{LOGS}/{seg}/rlog.zst'
   cs, ctl, mdl = [], [], []
   enc = {'img': {}, 'big_img': {}}
-  st = dict(hold_driven=False, act=False, blk=False, v=0.0, roll=0.0, delay=0.3, rpy=None, height=1.37, dev='mici', sensor='os04c10')
+  st = dict(hold_driven=False, aim_driven=False, act=False, blk=False, v=0.0, roll=0.0, delay=0.3, rpy=None, height=1.37, dev='mici', sensor='os04c10')
   for m in LogReader(rl):
     w = m.which(); t = m.logMonoTime * 1e-9
     if w == 'initData':
       for kv in m.initData.params.entries:
         if kv.key == 'LaneCenteringCurveHold': st['hold_driven'] = bytes(kv.value) == b'1'
+        if kv.key == 'LaneCenteringAim': st['aim_driven'] = bytes(kv.value) == b'1'
     elif w == 'carState':
       c = m.carState; st['v'] = c.vEgo; st['blk'] = bool(c.leftBlinker or c.rightBlinker)
     elif w == 'carControl': st['act'] = bool(m.carControl.latActive)
@@ -106,7 +107,10 @@ def load(seg):
       st['rpy'] = np.array(m.extrinsicsCalibration.rpyCalib, dtype=np.float32)
       if len(m.extrinsicsCalibration.height): st['height'] = float(m.extrinsicsCalibration.height[0])
     elif w in ('vehicleParameters', 'liveParameters'): st['roll'] = getattr(m, w).roll
-    elif w == 'roadEncodeIdx': enc['img'][m.roadEncodeIdx.frameId] = m.roadEncodeIdx.segmentId
+    # The road camera's index is narrowRoadEncodeIdx in this cereal. Until 11/30 this read 'roadEncodeIdx',
+    # matched nothing, and the main camera fell back to frameId - 1200 * segment: 3 frames off the wide one
+    # on 0270, 44 (2.2 s) on 0x2e0.
+    elif w in ('narrowRoadEncodeIdx', 'roadEncodeIdx'): enc['img'][getattr(m, w).frameId] = getattr(m, w).segmentId
     elif w == 'wideRoadEncodeIdx': enc['big_img'][m.wideRoadEncodeIdx.frameId] = m.wideRoadEncodeIdx.segmentId
     elif w == 'controlsState':
       c = m.controlsState; ctl.append((t, c.curvature, c.desiredCurvature, st['v'], st['act'], st['blk'], st['roll']))
@@ -239,10 +243,106 @@ def metrics(r, bend_from=None):
     inside_log=float(-side * np.mean(r['lane_log'][m])),
     swing=swing(lat), swing_log=swing(lat_log), jerk=jerk(lat), jerk_log=jerk(lat_log),
     dc_corr=float(np.corrcoef(r['dc_log'][m], r['dc'][m])[0, 1]),
-    lat=float(np.mean(np.abs(lat_log[m]))), v=float(np.mean(r['v'][m])))
+    lat=float(np.mean(np.abs(lat_log[m]))), v=float(np.mean(r['v'][m])),
+    shift_max=float(np.abs(r['aim'][m]).max()))                 # m, the most the aim moved the view
+
+
+# ---------------------------------------------------------------- the bend benchmark
+# Bends in lateral_windows.txt, each replayed per configuration (hold, aim) and lane_aim/lane_centering
+# tuning. Every run is cached on its own, keyed on the sources that decide the curvature, so adding a
+# bend or a tuning reruns only what is new. tests/test_lateral_replay.py gates on the same results.
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
+WINDOWS = os.path.join(HERE, 'lateral_windows.txt')
+LEAD_IN = 5.0            # s of straight between closing the loop and the bend
+SOURCES = ('selfdrive/controls/lib/lane_centering.py', 'selfdrive/controls/lib/lane_aim.py', 'selfdrive/controls/lib/drive_helpers.py',
+           'selfdrive/modeld/modeld.py', 'tools/tesla_analysis/latsim.py')
+
+
+def windows(path=WINDOWS):
+  """[(segment, loop closes, end, group)]; group is the section header the bend sits under."""
+  out, group = [], ''
+  for line in open(path):
+    if line.startswith('## '):
+      group = line[3:].strip()
+    elif line.strip() and not line.startswith('#'):
+      seg, a, b = line.split()[:3]
+      out.append((seg, float(a), float(b), group))
+  return out
+
+
+def _source_hash():
+  import hashlib
+  h = hashlib.sha256()
+  for src in SOURCES:
+    h.update(open(os.path.join(ROOT, src), 'rb').read())
+  h.update(f"{os.path.getsize(os.path.join(S, 'driving_tinygrad.pkl'))} {ACT_DELAY} {ACT_TAU} {LEAD_IN}".encode())
+  return h.hexdigest()[:12]
+
+
+def _run_key(src, seg, close, end, cfg, tune):
+  t = ','.join(f'{k}={v}' for k, v in sorted((tune or {}).items())) or 'shipped'
+  return os.path.join(S, 'cache', 'runs', src, f'{seg}_{close:g}_{end:g}_h{int(cfg[0])}a{int(cfg[1])}_{t}.pkl')
+
+
+def _bench_job(job):
+  import pickle
+  from openpilot.selfdrive.controls.lib import lane_centering, lane_aim
+  seg, close, end, cfg, tune, key = job
+  for mod in (lane_centering, lane_aim):          # a worker runs many jobs: start each from the shipped constants
+    if not hasattr(mod, '_shipped'):
+      mod._shipped = {k: getattr(mod, k) for k in dir(mod) if k.isupper()}
+    for k, v in mod._shipped.items():
+      setattr(mod, k, v)
+  r = run(seg, hold=cfg[0], aim=cfg[1], closed=True, tclose=close, t0=max(0.0, close - 3.0), t1=end, tune=tune)
+  st = load(seg)[2]
+  out = (metrics(r, close + LEAD_IN), (bool(st['hold_driven']), bool(st['aim_driven'])))
+  os.makedirs(os.path.dirname(key), exist_ok=True)
+  pickle.dump(out, open(key, 'wb'))
+  return out
+
+
+def bench(cfgs, tune=None, wins=None, procs=None):
+  """({(segment, cfg): metrics}, {segment: whether the drive had the hold}) for every bend and cfg."""
+  import pickle
+  from multiprocessing import get_context
+  wins = windows() if wins is None else wins
+  src = _source_hash()
+  jobs = [(seg, a, b, cfg, tune, _run_key(src, seg, a, b, cfg, tune)) for seg, a, b, _ in wins for cfg in cfgs]
+  todo = [j for j in jobs if not os.path.isfile(j[-1])]
+  if todo:
+    with get_context('spawn').Pool(procs or min(os.cpu_count() or 1, len(todo))) as pool:
+      pool.map(_bench_job, todo, chunksize=1)
+  runs, driven = {}, {}
+  for seg, a, b, cfg, _, key in jobs:
+    runs[(seg, cfg)], driven[seg] = pickle.load(open(key, 'rb'))
+  return runs, driven
+
+
+def table(runs, wins, base=(False, False), cfg=(False, True)) -> str:
+  rows = [f"{'bend':28s} {'lat':>5s} {'v':>4s} {'inside':>14s} {'swing':>6s} {'jerk':>6s} {'shift':>5s}"]
+  sums = {}
+  for seg, _, _, group in wins:
+    o, a = runs[(seg, base)], runs[(seg, cfg)]
+    sw, jk = a['swing'] / o['swing'], a['jerk'] / o['jerk']
+    for k, v in (('inside_o', o['inside']), ('inside_a', a['inside']), ('so', o['swing']), ('sa', a['swing']), ('jo', o['jerk']), ('ja', a['jerk'])):
+      sums.setdefault(group, {}).setdefault(k, []).append(v)
+    rows.append(f"{seg:28s} {o['lat']:5.2f} {o['v'] * 3.6:4.0f} {o['inside']:+.2f} -> {a['inside']:+.2f}  x{sw:.2f}  x{jk:.2f}  {a.get('shift_max', float('nan')):.2f}")
+  for group, s in sums.items():
+    rows.append(f"  {group or 'all':26s} inside {np.mean(s['inside_o']):+.3f} -> {np.mean(s['inside_a']):+.3f}   swing x{np.mean(s['sa']) / np.mean(s['so']):.3f}"
+                f"   jerk x{np.mean(s['ja']) / np.mean(s['jo']):.3f}   worst jerk x{max(np.array(s['ja']) / np.array(s['jo'])):.2f}")
+  return '\n'.join(rows)
 
 
 def main():
+  if sys.argv[1] == 'bench':
+    # latsim.py bench [AIM_MAX=0.2 ...]: every bend without the aim and with it (tuned as given)
+    tune = {k: float(v) for k, v in (a.split('=') for a in sys.argv[2:])} or None
+    wins = windows()
+    off, _ = bench([(False, False)], wins=wins)
+    aim, _ = bench([(False, True)], tune=tune, wins=wins)
+    print(table({**off, **aim}, wins))
+    return
   seg = sys.argv[1]
   kw = dict(a.split('=') for a in sys.argv[2:])
   r = run(seg, hold=(kw['HOLD'] == '1') if 'HOLD' in kw else None, closed=kw.get('CLOSED', '0') == '1',

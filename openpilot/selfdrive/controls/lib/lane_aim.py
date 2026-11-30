@@ -25,6 +25,13 @@ into the inside of the second. So the shift is only allowed toward the outside o
 model's own plan holds from now to AIM_LOOKAHEAD s on, and no further than that bend is hard
 (AIM_PER_LAT): it comes off as the exit comes into the plan, and is gone before a bend the other
 way. On a straight there is none.
+
+How fast it comes off is its own trade. At 0.4 s the view jumped back ~0.25 m within a second as a
+sharp bend's exit came into the plan (11/28-29, 2.8-3.4 m/s^2 bends), the model steered after it,
+and lateral jerk on those exits rose x1.15-1.18 over no aim at all. Replayed over the 27 bends in
+lateral_windows.txt: 0.4 s jerk x1.036 (worst bend x1.18), 1.0 s x1.018 (x1.10), 1.5 s on the 13
+curvy ones x1.012 (x1.08) -- but each step slower leaves the car further out after the exit, worst
+0.32 -> 0.39 -> 0.43 m on 02e0 seg 57. 1.2 s sits between.
 """
 import numpy as np
 
@@ -38,7 +45,7 @@ AIM_DEADBAND = 0.08       # m beside the car that is left alone
 AIM_MAX = 0.30            # m
 AIM_PER_LAT = 0.20        # m of shift allowed per m/s2 of bend; the model leans 0.3 m at 1.45 m/s2 (0272, 0273)
 AIM_LOOKAHEAD = 2.0       # s of the model's plan the bend has to last; the car is 1-2 s behind the shift
-AIM_BOUND_TAU = 0.4       # s, how fast the shift follows that bound down
+AIM_BOUND_TAU = 1.2       # s, how fast the shift follows that bound down; 0.4 kicked the wheel at sharp exits
 AIM_LEAK_TAU = 20.0       # s
 AIM_RELEASE_TAU = 1.5     # s, on a blinker, a lane change, without lines or when not steering
 AIM_MIN_V = 10.0          # m/s

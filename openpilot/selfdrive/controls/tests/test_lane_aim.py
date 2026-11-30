@@ -103,9 +103,10 @@ class TestTheShiftBelongsToTheBend:
     aim = la.LaneAim()
     run(aim, -0.25, 200)
     full = aim.shift
-    # the bend still holds here, and has opened out by the end of the lookahead; the car is still inside
-    assert run(aim, -0.25, 20, lat=(0.2, 1.6)) < 0.25 * full                 # 1 s
-    assert run(aim, -0.25, 40, lat=(0.0, 1.6)) < 0.01
+    # the bend still holds here, and has opened out by the end of the lookahead; the car is still inside.
+    # It follows the bound down over AIM_BOUND_TAU (1.2 s, not 0.4: faster kicked the wheel at sharp exits)
+    assert run(aim, -0.25, 20, lat=(0.2, 1.6)) < 0.6 * full                  # 1 s: e^(-1/1.2) of the way left
+    assert run(aim, -0.25, 40, lat=(0.0, 1.6)) < 0.03                        # 3 s
 
   def test_it_does_not_jump(self):
     aim = la.LaneAim()
@@ -117,7 +118,7 @@ class TestTheShiftBelongsToTheBend:
     # the second half of an S: the plan ahead already turns left while the car still turns right
     aim = la.LaneAim()
     run(aim, -0.25, 200)
-    assert abs(run(aim, -0.25, 40, lat=(-1.6, 1.2))) < 0.01                  # 2 s
+    assert abs(run(aim, -0.25, 40, lat=(-1.6, 1.2))) < 0.06                  # 2 s, a fifth of it left
     # and in it, the car inside (left of the centre now), it builds the other way
     assert run(aim, +0.25, 100, lat=LEFT) < -0.05
 

@@ -1,6 +1,8 @@
 # Bends for the lateral closed-loop replay (latsim.py): segment, where the loop closes (5 s before the
 # bend, on a straight), where the window ends. Chosen for tidy lines, no lane change, no driver torque.
 # Routes below 0x267 were driven without the curve hold, the others with it.
+# "## <name>" starts a group; latsim.table reports each group on its own.
+## motorway bends (11/13)
 00000261--4215d97330--19 16 36
 00000261--4215d97330--20 4 26
 00000263--5ebbf1768e--8 32 51
@@ -10,3 +12,25 @@
 0000026f--8b2ed4124f--21 10 35
 00000270--cf522eca99--7 18 40
 00000270--cf522eca99--10 1 23
+## second set (11/13): more motorway bends, driven without the aim
+0000024b--ab26253e07--7 5 28
+0000024d--2d3e5d8991--7 12 36
+0000024f--a5de4b74d5--18 16 37
+00000256--472b6f28e5--4 19 52
+0000025c--b5ed258dad--13 0 20
+# 00000265--4d18f506dd--7 0 20  -- as driven it replays 0.08 m off where the car sat in the lane, past what the replay is trusted for
+## curvy roads (11/28-29): driven with the aim on (564a65286), 69-121 km/h, bends peaking at 2.0-3.4 m/s^2; no straight before most, so the loop closes 5 s before the bend wherever that is
+000002e0--e388fc749a--67 6 22
+000002e0--e388fc749a--66 23 40
+000002e0--e388fc749a--21 11 34
+000002e0--e388fc749a--64 29 51
+000002db--5ce3ce2e57--17 9 30
+000002db--5ce3ce2e57--21 11 26
+000002db--5ce3ce2e57--62 16 33
+000002e4--3c22d8c102--64 25 50
+000002de--a46c653d4f--12 19 38
+# 000002e4--3c22d8c102--76 18 39  -- as driven it replays 0.08 m off where the car sat in the lane
+000002db--5ce3ce2e57--61 36 54
+000002e4--3c22d8c102--95 20 42
+000002e4--3c22d8c102--81 7 29
+000002e0--e388fc749a--57 12 28
