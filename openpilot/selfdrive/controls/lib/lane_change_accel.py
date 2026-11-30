@@ -31,6 +31,16 @@ Closed loop over the 43 lane changes out from behind a lead in 0250-0266 and 0x2
 after the start -2.3 -> -0.1 km/h (median), brake applications 31 -> 31. One case braked harder,
 026f seg 25: -1.87 -> -2.36, a car 24 km/h slower turning up 120 m ahead in the new lane after the
 car had picked up speed; the side-lane radar had not seen it, so no target-lane rule reaches it.
+
+Same drives, after the boost: in 0261 seg 15 the change ended 11 m behind a car in the new lane only
+5 km/h faster than us. The side radar had it (leadLeft, 9.8 m) from 1.5 s into the change, but the
+target-lane check only refused slower cars, so the boost carried on to +0.6 and the planner then
+braked -0.6 for 3 s to open the gap -- accelerating only to brake. A car in the lane being entered
+now gets the same room check as the lead being left, whatever its speed. Closed loop over the same
+43: changes with a >1 m/s^2 fall in the plan within a second 16 -> 13 (02e2 seg 27 -1.25 -> -0.16,
+0261 seg 15 -1.30 -> -0.53), brake applications 30 -> 30; speed 6 s after the start -0.0 -> -0.7
+km/h median, the speed that used to be braked away again. Only the look-ahead decides it: dropping
+the 1 s headway floor for the target lane changed none of the 43.
 """
 import numpy as np
 
@@ -53,9 +63,23 @@ def free_accel(v_ego, v_cruise, a_max):
   return float(np.clip((v_cruise - v_ego) / TARGET_TAU_S, 0.0, a_max))
 
 
-def target_lane_ok(v_ego, side_lead):
-  return not (side_lead is not None and side_lead.present and float(side_lead.dRel) < TARGET_LANE_SLOWER_M
-              and float(side_lead.vLead) < v_ego)
+def room_ahead(v_ego, d, v_lead, a):
+  """At least MIN_HEADWAY_S behind a car d m ahead now, and KEEP_HEADWAY_S after LOOKAHEAD_S of accelerating at a."""
+  t = LOOKAHEAD_S
+  v_end = v_ego + a * t
+  d_end = d + v_lead * t - (v_ego * t + 0.5 * a * t * t)
+  return d >= max(MIN_HEADWAY_S * v_ego, MIN_GAP_M) and d_end >= KEEP_HEADWAY_S * v_end
+
+
+def target_lane_ok(v_ego, side_lead, a=0.0):
+  """The lane being entered: no slower car within TARGET_LANE_SLOWER_M, and room behind whatever is
+  there -- a car only a little faster than us but close is still one we would be on top of."""
+  if side_lead is None or not side_lead.present:
+    return True
+  d, v_lead = float(side_lead.dRel), float(side_lead.vLead)
+  if d < TARGET_LANE_SLOWER_M and v_lead < v_ego:
+    return False
+  return room_ahead(v_ego, d, v_lead, a)
 
 
 LEFT_Y = 2.0           # m to the side: during a lane change a lead this far over is the car being left
@@ -64,14 +88,10 @@ LEFT_Y = 2.0           # m to the side: during a lane change a lead this far ove
 def lead_ok(v_ego, lead, a):
   if not lead.present or abs(float(getattr(lead, 'yRel', 0.0))) > LEFT_Y:
     return True
-  d, v_lead = float(lead.dRel), float(lead.vLead)
-  if d < max(MIN_HEADWAY_S * v_ego, MIN_GAP_M) or float(lead.aLeadK) < MAX_LEAD_DECEL:
+  if float(lead.aLeadK) < MAX_LEAD_DECEL:
     return False
   # if the change were called off and it stayed in front of us
-  t = LOOKAHEAD_S
-  v_end = v_ego + a * t
-  d_end = d + v_lead * t - (v_ego * t + 0.5 * a * t * t)
-  return d_end >= KEEP_HEADWAY_S * v_end
+  return room_ahead(v_ego, float(lead.dRel), float(lead.vLead), a)
 
 
 class LaneChangeAccel:
@@ -91,7 +111,7 @@ class LaneChangeAccel:
       return a_target
     self.t += self.dt
     a_free = free_accel(v_ego, v_cruise, a_max)
-    if not side_clear or a_free <= a_target or not lead_ok(v_ego, lead, a_free) or not target_lane_ok(v_ego, side_lead):
+    if not side_clear or a_free <= a_target or not lead_ok(v_ego, lead, a_free) or not target_lane_ok(v_ego, side_lead, a_free):
       self.weight = 0.0
       return a_target
     # ramps in from START_S, and never jumps back up after a condition drops it to zero

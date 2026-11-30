@@ -80,3 +80,10 @@ def test_off_with_a_slower_car_in_the_target_lane():
 
 def test_no_lead_at_all_is_fine():
   assert run(3.0, ld=lead(present=False))[0] > 0.0
+
+
+def test_not_into_the_back_of_a_close_car_in_the_target_lane_even_a_faster_one():
+  # 0261 seg 15: leadLeft 10 m ahead, 5 km/h faster; the boost ran to +0.6, then -0.6 for 3 s
+  assert run(3.0, side=lead(d=10.0, v=V + 1.4))[0] == 0.0
+  # well clear and pulling away is still fine
+  assert run(3.0, side=lead(d=60.0, v=V + 1.4))[0] > 0.3
