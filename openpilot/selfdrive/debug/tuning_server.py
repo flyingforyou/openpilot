@@ -16,6 +16,7 @@ re-read them while disengaged. So a change made mid-drive lands at the next enga
 moving the target distance under a car that is already following one.
 """
 import argparse
+import gzip
 import json
 import re
 import os
@@ -1043,8 +1044,17 @@ class Handler(BaseHTTPRequestHandler):
 
   def _send(self, code, body, ctype='application/json'):
     payload = body.encode() if isinstance(body, str) else body
+    # Pages pull a lot of JSON over the car's Wi-Fi (/api/vlog is ~500 KB: 1 s of a 1.5 s load on
+    # 11/30, against 0.48 s on the device itself). Text compresses ~10x for a few ms of CPU.
+    gz = (len(payload) > 4096 and 'gzip' in self.headers.get('Accept-Encoding', '')
+          and ctype.split(';')[0] in ('application/json', 'text/html', 'text/csv', 'text/plain', 'application/javascript'))
+    if gz:
+      payload = gzip.compress(payload, compresslevel=5)
     self.send_response(code)
     self.send_header('Content-Type', ctype)
+    if gz:
+      self.send_header('Content-Encoding', 'gzip')
+      self.send_header('Vary', 'Accept-Encoding')
     self.send_header('Content-Length', str(len(payload)))
     self.send_header('Cache-Control', 'no-store')
     self.end_headers()
