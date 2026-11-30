@@ -14,9 +14,23 @@ at 0.3 s instead added two such cases -- the 1.1 s change into a slower lane in 
 
 So while a lane change is under way into a lane the side-lead check calls clear, the command is
 allowed up toward what the cruise target alone would ask for, ramping in over RAMP_S. Only toward
-it -- it never lowers a command -- and only while the lead being left is one we are not closing
-on: at least MIN_HEADWAY_S ahead, not braking, and still at least KEEP_HEADWAY_S ahead after
-LOOKAHEAD_S of the extra acceleration if the change were abandoned and it stayed in our lane.
+it -- it never lowers a command -- and only while the lead being left is at least MIN_HEADWAY_S
+ahead, not braking, and still at least KEEP_HEADWAY_S ahead after LOOKAHEAD_S of the extra
+acceleration if the change were abandoned and it stayed in our lane.
+
+11/30 (drives 0x2d9-0x2ef, "after a lane change into an empty lane it is slow to pick up"): two
+things kept the boost off in exactly the overtakes it was written for.
+  - It used to refuse any lead slower than us by more than 1 m/s -- "being caught, not left". But
+    passing a slower car is the usual reason to change lanes: 02e0 seg 86 sat at +-0 for 3.5 s
+    overtaking a car 6 km/h slower. The look-ahead above already asks the real question (would we
+    still be KEEP_HEADWAY_S behind it if the change were called off), so that gate is gone.
+  - The car being left stays leadOne until the vision model lets go of it, which in 5 of 8 recent
+    overtakes was ~1 s after it was already a whole lane (> 3 m) to the side. A lead more than
+    LEFT_Y to the side during the change is the one being left, and does not hold the boost back.
+Closed loop over the 43 lane changes out from behind a lead in 0250-0266 and 0x2d9-0x2ef: speed 6 s
+after the start -2.3 -> -0.1 km/h (median), brake applications 31 -> 31. One case braked harder,
+026f seg 25: -1.87 -> -2.36, a car 24 km/h slower turning up 120 m ahead in the new lane after the
+car had picked up speed; the side-lane radar had not seen it, so no target-lane rule reaches it.
 """
 import numpy as np
 
@@ -26,7 +40,6 @@ TARGET_TAU_S = 2.0     # the cruise target is closed at (v_cruise - v) / TARGET_
 MIN_HEADWAY_S = 1.0
 MIN_GAP_M = 15.0
 MAX_LEAD_DECEL = -0.5  # m/s^2; a lead braking harder than this keeps the change honest
-MAX_CLOSING = 1.0      # m/s; a lead this much slower than us is not being left, it is being caught
 LOOKAHEAD_S = 3.0
 KEEP_HEADWAY_S = 0.8
 # A slower car already in the lane being entered means braking behind it shortly; building speed
@@ -45,11 +58,14 @@ def target_lane_ok(v_ego, side_lead):
               and float(side_lead.vLead) < v_ego)
 
 
+LEFT_Y = 2.0           # m to the side: during a lane change a lead this far over is the car being left
+
+
 def lead_ok(v_ego, lead, a):
-  if not lead.present:
+  if not lead.present or abs(float(getattr(lead, 'yRel', 0.0))) > LEFT_Y:
     return True
   d, v_lead = float(lead.dRel), float(lead.vLead)
-  if d < max(MIN_HEADWAY_S * v_ego, MIN_GAP_M) or float(lead.aLeadK) < MAX_LEAD_DECEL or v_lead < v_ego - MAX_CLOSING:
+  if d < max(MIN_HEADWAY_S * v_ego, MIN_GAP_M) or float(lead.aLeadK) < MAX_LEAD_DECEL:
     return False
   # if the change were called off and it stayed in front of us
   t = LOOKAHEAD_S
