@@ -236,3 +236,55 @@ def test_wh_per_mile_takes_the_route_distance_when_speed_was_not_heard():
   route = {'route': '0000022a', 'start': 0.0, 'end': 727.0, 'miles': 10.95, 'movingS': 720}
   d = vlog_api.merge_drives([frag(0, 727, 3.46, 4.39, 0.39)], [route])[0]
   assert d['whPerMi'] == pytest.approx(4000 / 10.95, rel=1e-3) and 'distance-from-route' in d['flags']
+
+
+class TestPowerTail:
+  """power.jsonl is read once and then only what was appended (11/30: re-parsing its 7.8 MB on every
+  /vlog load took 1.1-1.2 s on the device and kept growing)."""
+
+  @pytest.fixture(autouse=True)
+  def fresh(self):
+    vlog_api._power_tail.update(ino=None, pos=0, rows=[])
+
+  def write(self, p, ts, mode='a'):
+    with open(p, mode) as f:
+      f.writelines(f'{{"event": "power", "t": {t}, "v": 12.6}}\n' for t in ts)
+
+  def test_same_rows_as_reading_it_whole(self, tmp_path):
+    p = tmp_path / 'power.jsonl'
+    self.write(p, range(100, 110), 'w')
+    assert vlog_api._power_jsonl(str(p), 0) == vlog_api.vlog.read_jsonl(str(p))
+
+  def test_only_the_appended_lines_are_parsed(self, tmp_path, monkeypatch):
+    p = tmp_path / 'power.jsonl'
+    self.write(p, range(100, 110), 'w')
+    vlog_api._power_jsonl(str(p), 0)
+    parsed = []
+    real = vlog_api.json.loads
+    monkeypatch.setattr(vlog_api.json, 'loads', lambda s: parsed.append(s) or real(s))
+    self.write(p, (110, 111))
+    rows = vlog_api._power_jsonl(str(p), 0)
+    assert [r['t'] for r in rows] == list(range(100, 112)) and len(parsed) == 2
+
+  def test_a_half_written_line_waits(self, tmp_path):
+    p = tmp_path / 'power.jsonl'
+    self.write(p, (100,), 'w')
+    with open(p, 'a') as f:
+      f.write('{"event": "power", "t": 1')
+    assert [r['t'] for r in vlog_api._power_jsonl(str(p), 0)] == [100]
+    with open(p, 'a') as f:
+      f.write('01, "v": 12.6}\n')
+    assert [r['t'] for r in vlog_api._power_jsonl(str(p), 0)] == [100, 101]
+
+  def test_rotation_starts_over(self, tmp_path):
+    p = tmp_path / 'power.jsonl'
+    self.write(p, range(100, 110), 'w')
+    vlog_api._power_jsonl(str(p), 0)
+    p.rename(tmp_path / 'power.jsonl.1')
+    self.write(p, (200,), 'w')
+    assert [r['t'] for r in vlog_api._power_jsonl(str(p), 0)] == [200]
+
+  def test_old_rows_are_dropped(self, tmp_path):
+    p = tmp_path / 'power.jsonl'
+    self.write(p, range(100, 110), 'w')
+    assert [r['t'] for r in vlog_api._power_jsonl(str(p), 105)] == list(range(105, 110))

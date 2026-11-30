@@ -97,9 +97,40 @@ def replayed(until: float = float('inf')) -> dict:
   return _disk_cached('replay', key, run)
 
 
+# power.jsonl gets a line a minute and is only rotated at 20 MB, so it holds months: re-parsing it whole
+# on every page load took 1.1-1.2 s of the device's CPU by 11/30 (7.8 MB, 35,605 lines) and kept
+# growing. It is append-only, so the rows are kept here and only what was appended since is read.
+_power_tail = {'ino': None, 'pos': 0, 'rows': []}
+
+
+def _power_jsonl(path: str, since: float) -> list:
+  t = _power_tail
+  try:
+    st = os.stat(path)
+  except OSError:
+    t.update(ino=None, pos=0, rows=[])
+    return []
+  if st.st_ino != t['ino'] or st.st_size < t['pos']:     # rotated or rewritten: start over
+    t.update(ino=st.st_ino, pos=0, rows=[])
+  if st.st_size > t['pos']:
+    with open(path, 'rb') as f:
+      f.seek(t['pos'])
+      data = f.read()
+    end = data.rfind(b'\n') + 1                             # a line still being written waits for the next call
+    for ln in data[:end].splitlines():
+      try:
+        t['rows'].append(json.loads(ln.decode(errors='replace')))
+      except ValueError:
+        pass
+    t['pos'] += end
+  if t['rows'] and t['rows'][0].get('t', 0) < since:      # keep only the window the page shows
+    t['rows'] = [r for r in t['rows'] if r.get('t', 0) >= since]
+  return t['rows']
+
+
 def power_rows() -> list:
   since = time.time() - POWER_DAYS * 86400
-  own = [r for r in vlog.read_jsonl(os.path.join(VLOG_DIR, 'power.jsonl')) if r.get('t', 0) >= since]
+  own = [r for r in _power_jsonl(os.path.join(VLOG_DIR, 'power.jsonl'), since) if r.get('t', 0) >= since]
   first_own = own[0]['t'] if own else float('inf')
   # the logger's own 1-minute record wins where it exists; swaglog fills in before it
   key = first_own if own else list(_swag_stamp())
