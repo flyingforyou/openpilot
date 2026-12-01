@@ -19,6 +19,11 @@ FRAME_FINGERPRINT = 100  # 1s
 # 5 of the last 60 drives (11/06 18:11, 11/10 07:06, ...), each with fw_count 2 and 5.4 s of queries.
 # Only the same read-only queries the startup already sends are repeated.
 FW_QUERY_RETRIES = 2
+# When no ECU answered the presence check at all, wait this long before asking again. At wake one
+# of the car's own ECUs reads the EPS part numbers (0x730 F188/F108/F125/F124, ~0.45 s); if that
+# lands on our presence check the EPS answers nobody, no ECU is found, and the car came up as MOCK
+# until replugged: 11/26 000002ee and 12/01 000002f1 (that burst at 2.9-3.4 s, our check at 3.23 s).
+FW_PRESENCE_RETRY_WAIT_S = 1.0
 
 
 def load_interfaces(brand_names):
@@ -113,9 +118,14 @@ def fingerprint(can_recv: CanRecvCallable, can_send: CanSendCallable, set_obd_mu
       ecu_rx_addrs = get_present_ecus(can_recv, can_send, set_obd_multiplexing, num_pandas=num_pandas)
       car_fw = get_fw_versions_ordered(can_recv, can_send, set_obd_multiplexing, vin, ecu_rx_addrs, num_pandas=num_pandas)
       for attempt in range(FW_QUERY_RETRIES):
-        if not ecu_rx_addrs or len(match_fw_to_car(car_fw, vin, log=False)[1]) == 1:
+        if len(match_fw_to_car(car_fw, vin, log=False)[1]) == 1:
           break
-        carlog.warning({"event": "FW query retry", "attempt": attempt + 1, "fw_count": len(car_fw)})
+        carlog.warning({"event": "FW query retry", "attempt": attempt + 1, "fw_count": len(car_fw), "ecus": len(ecu_rx_addrs)})
+        if not ecu_rx_addrs:
+          time.sleep(FW_PRESENCE_RETRY_WAIT_S)
+          ecu_rx_addrs = get_present_ecus(can_recv, can_send, set_obd_multiplexing, num_pandas=num_pandas)
+          if not ecu_rx_addrs:
+            continue
         car_fw = get_fw_versions_ordered(can_recv, can_send, set_obd_multiplexing, vin, ecu_rx_addrs, num_pandas=num_pandas)
       cached = False
 
