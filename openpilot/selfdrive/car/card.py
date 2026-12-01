@@ -100,6 +100,13 @@ class Car:
         with car.CarParams.from_bytes(cached_params_raw) as _cached_params:
           cached_params = _cached_params
 
+      # This device only ever rides in the owner's Model X HW1. Identifying it needs the EPS to answer
+      # a diagnostic read at wake, which the car's own wake-time EPS read can crowd out (MOCK/dashcam
+      # until replugged, 000002ee/000002f1). Forced, the startup sends no diagnostic queries at all.
+      if self.params.get_bool("TeslaForceModelXHW1"):
+        os.environ["FINGERPRINT"] = "TESLA_MODEL_X_HW1"
+        os.environ["SKIP_FW_QUERY"] = "1"
+
       self.CI = get_car(*self.can_callbacks, obd_callback(self.params), alpha_long_allowed, is_release, cached_params, num_pandas=num_pandas)
       self.RI = interfaces[self.CI.CP.carFingerprint].RadarInterface(self.CI.CP)
       self.CP = self.CI.CP

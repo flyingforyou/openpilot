@@ -58,6 +58,14 @@ from openpilot.selfdrive.modeld.model_manager import ModelManager
 # section next to the live map readout instead of burying five related toggles in the
 # middle of the general list.
 MAP_SETTINGS = {
+  "TeslaForceModelXHW1": {
+    "label": "차종 고정 (Model X HW1)", "type": "bool",
+    "help": "시동 때 차종을 EPAS에 묻지 않고 Model X HW1로 바로 정합니다. 차가 깨어날 때 차 자신의 "
+            "ECU가 EPAS 부품번호를 읽는 순간과 겹치면 EPAS가 답을 못 해 대시캠 모드로 뜨던 문제"
+            "(000002ee, 000002f1)를 원천적으로 없앱니다. 시동 때 진단 질의를 하나도 보내지 않게 됩니다. "
+            "이 기기를 다른 차에 꽂을 일이 있으면 끄세요. 재시작(다음 시동)해야 반영됩니다.",
+    "options": [(0, "자동 판별 (기본)"), (1, "Model X HW1로 고정")],
+  },
   "TeslaMapAutoSpeed": {
     "label": "지도 자동 크루즈", "type": "bool",
     "help": "매 프레임 스토크 값(차가 보고하는 vCruise)에서 시작해, 아래 상황 중 해당하는 것이 "
