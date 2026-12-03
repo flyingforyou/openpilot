@@ -1317,6 +1317,9 @@ struct LongitudinalPlan @0xe00b5b3eba12876c {
   laneChangeAccelWeight @55 :Float32;
   # turn_load_guard.py's deceleration taken off the command, m/s^2
   turnLoadCorrection @56 :Float32;
+  # turn_accel_hold.py's ceiling on the command while holding speed through a tight low-speed turn, m/s^2; 0 = not holding
+  turnAccelHoldCap @57 :Float32;
+  turnAccelHolding @58 :Bool;
 
   enum PlannerSource {
     stock @0;

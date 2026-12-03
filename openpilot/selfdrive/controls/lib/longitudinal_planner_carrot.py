@@ -45,6 +45,7 @@ from openpilot.selfdrive.controls.lib.map_cruise import RAMP_OFF
 from openpilot.selfdrive.controls.lib.stopped_lead_early import StoppedLeadEarly
 from openpilot.selfdrive.controls.lib.lane_change_accel import LaneChangeAccel
 from openpilot.selfdrive.controls.lib.turn_load_guard import TurnLoadGuard, required_decel
+from openpilot.selfdrive.controls.lib.turn_accel_hold import TurnAccelHold, curvature_ahead
 from openpilot.cereal import log as _log
 from opendbc.car.lateral import AVERAGE_ROAD_ROLL
 
@@ -207,6 +208,9 @@ class _CarrotLongitudinalPlannerImpl:
     self.lc_accel_enabled = True
     # Tight turns kept under the load that latches EPAS faults; see turn_load_guard.py.
     self.turn_guard = TurnLoadGuard(dt)
+    # Speed held through tight low-speed turns, accelerating once they open; see turn_accel_hold.py.
+    self.turn_hold = TurnAccelHold(dt)
+    self.turn_hold_enabled = True
     self.turn_guard_enabled = True
 
   @staticmethod
@@ -388,6 +392,7 @@ class _CarrotLongitudinalPlannerImpl:
       self.stopped_lead_enabled = self.params.get_bool("StoppedLeadEarly")
       self.lc_accel_enabled = self.params.get_bool("LaneChangeAccel")
       self.turn_guard_enabled = self.params.get_bool("TurnLoadGuard")
+      self.turn_hold_enabled = self.params.get_bool("TurnAccelHold")
       # BrakeOnsetJerk, LeadBrakeFollow, LeadBrakeBufferCm, ApproachCoast -> follow_shaping
       self.cutin_mode = self.params.get_int("CutInSoftCap")
       follow_shaping.configure(self.params.get_int, self.params.get_bool, float(carrot.stop_distance))
@@ -446,6 +451,13 @@ class _CarrotLongitudinalPlannerImpl:
     else:
       self.turn_guard.reset()
 
+    # Only ever lowers the command too: no acceleration in the middle of a tight low-speed turn.
+    if self.mpc.mode == 'acc' and self.turn_hold_enabled and not reset_state:
+      output_a_target = self.turn_hold.update(output_a_target, v_ego, float(sm['controlsState'].curvature),
+                                              curvature_ahead(sm['modelV2']))
+    else:
+      self.turn_hold.reset()
+
     # Last word in acc mode, after every lead-following rule: it can only lower the command.
     cap = None
     if self.mpc.mode == 'acc' and self.stopped_lead_enabled and not reset_state:
@@ -492,6 +504,8 @@ class _CarrotLongitudinalPlannerImpl:
     longitudinalPlan.stoppedLeadCap = self.stopped_lead_cap
     longitudinalPlan.laneChangeAccelWeight = float(self.lc_accel.weight)
     longitudinalPlan.turnLoadCorrection = float(self.turn_guard.correction)
+    longitudinalPlan.turnAccelHoldCap = float(self.turn_hold.cap) if self.turn_hold.cap is not None else 0.0
+    longitudinalPlan.turnAccelHolding = self.turn_hold.holding
     longitudinalPlan.fcw = self.fcw
 
     longitudinalPlan.aTarget = float(self.output_a_target)

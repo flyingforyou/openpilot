@@ -20,6 +20,7 @@ d=0.15 s / tau=0.10 s is the actuator response fitted by actuator_lag.py (RMS 0.
       "sle.<CONST>": value (a stopped_lead_early.py module constant)
       "lca.<CONST>": value (a lane_change_accel.py module constant)
       "tlg.<CONST>": value (a turn_load_guard.py module constant)
+      "tah.<CONST>": value (a turn_accel_hold.py module constant)
       "lah.<CONST>": value (a lead_ahead.py module constant)
       "ctf.<CONST>": value (a carrot_t_follow.py module constant; the ones the planner sets from params are overwritten)
   SIMRADARD=1   rerun today's radard over the recorded radarTracks (lead hold, radar accel, cut-in)
@@ -150,6 +151,9 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
     import openpilot.selfdrive.controls.lib.turn_load_guard as _tlg
     if not hasattr(_tlg, '_defaults'): _tlg._defaults = {kk: getattr(_tlg, kk) for kk in dir(_tlg) if kk.isupper()}
     for k, v in _tlg._defaults.items(): setattr(_tlg, k, v)
+    import openpilot.selfdrive.controls.lib.turn_accel_hold as _tah
+    if not hasattr(_tah, '_defaults'): _tah._defaults = {kk: getattr(_tah, kk) for kk in dir(_tah) if kk.isupper()}
+    for k, v in _tah._defaults.items(): setattr(_tah, k, v)
     import openpilot.selfdrive.controls.lib.lead_ahead as _lah
     if not hasattr(_lah, '_defaults'): _lah._defaults = {kk: getattr(_lah, kk) for kk in dir(_lah) if kk.isupper()}
     for k, v in _lah._defaults.items(): setattr(_lah, k, v)
@@ -173,6 +177,7 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
         if k.startswith('sa.'): setattr(_sa, k[3:], tuple(v) if isinstance(v, list) else v)
         if k.startswith('lca.'): setattr(_lca, k[4:], v)
         if k.startswith('tlg.'): setattr(_tlg, k[4:], v)
+        if k.startswith('tah.'): setattr(_tah, k[4:], tuple(v) if isinstance(v, list) else v)
         if k.startswith('lah.'): setattr(_lah, k[4:], tuple(v) if isinstance(v, list) else v)
         if k.startswith('rdd.'):
             import openpilot.selfdrive.controls.radard as _rdd
