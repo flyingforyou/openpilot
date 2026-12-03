@@ -94,7 +94,7 @@ def get_action_from_model(model_output: dict[str, np.ndarray], prev_action: log.
                                                 lat_action_t)
   else:
     desired_accel = model_output['action'][0,1]
-    desired_curvature = model_output['action'][0,0] / (max(1.0, v_ego))**2
+    desired_curvature = model_output['action'][0,0] / (max(2.5, v_ego))**2
   stop = should_stop(v_ego, desired_accel)
   desired_accel = smooth_value(desired_accel, prev_action.desiredAcceleration, LONG_SMOOTH_SECONDS)
   if v_ego > MIN_LAT_CONTROL_SPEED:
@@ -614,7 +614,7 @@ def main(demo=False):
     }
     # Only for a policy whose artifact declares it as an input -- most do not.
     if 'prev_action' in model.npy:
-      inputs['prev_action'] = np.array([prev_action.desiredCurvature * max(1.0, v_ego) ** 2,
+      inputs['prev_action'] = np.array([prev_action.desiredCurvature * max(2.5, v_ego) ** 2,  # same floor as the action's division
                                         prev_action.desiredAcceleration], dtype=np.float32)
 
     mt1 = time.perf_counter()
