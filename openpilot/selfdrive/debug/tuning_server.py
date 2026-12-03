@@ -4978,6 +4978,7 @@ def main():
   Handler.models = ModelManager(Handler.params)
   Handler.daily = daily.Runner()
   Handler.daily.start()
+  vlog_api.start_warmer(lambda: Handler.params.get_bool("IsOffroad"))
 
   srv = ThreadingHTTPServer(('0.0.0.0', args.port), Handler)
   print(f"serving on http://0.0.0.0:{args.port}  (commit {GIT_COMMIT})")

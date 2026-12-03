@@ -951,7 +951,29 @@ def _r_record(rs: list) -> dict | None:
           'soc': rnd(med(5), 1), 'temp': rnd(temp, 1), 'conf': conf, 'why': why}
 
 
+_stats_lock = threading.Lock()
+STATS_SAVE_EVERY_S = 10.0
+
+
+def _save_stats(disk: dict, since: str) -> None:
+  try:
+    with open(STATS_CACHE + '.tmp', 'w') as f:
+      json.dump({n: v for n, v in disk.items() if n >= since}, f)
+    os.replace(STATS_CACHE + '.tmp', STATS_CACHE)
+  except OSError:
+    pass
+
+
 def _stats(days: float) -> dict:
+  """One caller at a time: on 12/03 the page's request and a reload each spent ~70 s re-reading the
+  same raw files. Progress is saved every STATS_SAVE_EVERY_S, not only at the end: the device powers
+  off with the car, and a pass cut short used to save nothing, so the cache sat at 11/30 and every
+  open after a drive started over."""
+  with _stats_lock:
+    return _stats_locked(days)
+
+
+def _stats_locked(days: float) -> dict:
   try:
     with open(STATS_CACHE) as f:
       disk = json.load(f)
@@ -962,6 +984,7 @@ def _stats(days: float) -> dict:
   agg: dict = {}
   rrec: list = []
   dirty = False
+  saved = time.monotonic()
   for n in names:
     p = os.path.join(VLOG_DIR, f'raw-{n}.jsonl.gz')
     mt = _mtime(p)
@@ -969,6 +992,9 @@ def _stats(days: float) -> dict:
     if not hit or hit['mtime'] != mt or hit.get('v') != STATS_VERSION:
       hit = disk[n] = {'mtime': mt, 'v': STATS_VERSION, 'stats': file_stats(p)}
       dirty = True
+      if time.monotonic() - saved > STATS_SAVE_EVERY_S:
+        _save_stats(disk, since)
+        dirty, saved = False, time.monotonic()
     if '_r' in hit['stats']:
       rrec.append(hit['stats']['_r'])
     for k, (lo, hi, cnt, tlo, thi) in ((k, v) for k, v in hit['stats'].items() if not k.startswith('_')):
@@ -982,13 +1008,7 @@ def _stats(days: float) -> dict:
       if hi > a[1]:
         a[1], a[4] = hi, thi
   if dirty:
-    disk = {n: v for n, v in disk.items() if n >= since}
-    try:
-      with open(STATS_CACHE + '.tmp', 'w') as f:
-        json.dump(disk, f)
-      os.replace(STATS_CACHE + '.tmp', STATS_CACHE)
-    except OSError:
-      pass
+    _save_stats(disk, since)
   return {'agg': agg, 'files': len(names), 'from': names[0] if names else None, 'resistance': rrec}
 
 
@@ -1181,3 +1201,34 @@ def decode_checks(agg: dict) -> list:
                 'n': n, 'miss': miss, 'min': round(min(p[0] for p in parts), 3) if parts else None,
                 'max': round(max(p[1] for p in parts), 3) if parts else None, 'status': status, 'statusText': VERIFY_TEXT[status]})
   return out
+
+
+WARM_EVERY_S = 600.0
+
+
+def start_warmer(offroad) -> threading.Thread:
+  """Fill the route and check caches while the car is off, so the first /vlog open after a drive
+  doesn't do it: on 12/03 that open re-summarised the morning's route and re-read four days of raw
+  files (~70 s of CPU) inside the request, and /api/vlog took 3 s instead of 0.5 s. Never while
+  driving, and at nice 19 so it gives way to anything else on the device."""
+  def run():
+    global _routes_busy
+    try:
+      os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 19)
+    except OSError:
+      pass
+    while True:
+      try:
+        if offroad():
+          with _routes_lock:
+            mine = not _routes_busy
+            _routes_busy = _routes_busy or mine
+          if mine:
+            _refresh_routes(POWER_DAYS)   # clears _routes_busy when done
+          _stats(CHECK_DAYS)
+      except Exception as e:
+        print(f'vlog_api: warm failed: {type(e).__name__}: {e}', flush=True)
+      time.sleep(WARM_EVERY_S)
+  th = threading.Thread(target=run, name='vlog-warm', daemon=True)
+  th.start()
+  return th
