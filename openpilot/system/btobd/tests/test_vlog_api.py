@@ -288,3 +288,18 @@ class TestPowerTail:
     p = tmp_path / 'power.jsonl'
     self.write(p, range(100, 110), 'w')
     assert [r['t'] for r in vlog_api._power_jsonl(str(p), 105)] == list(range(105, 110))
+
+
+def test_stuck_awake_marks_a_long_parked_wake_but_not_charging_or_short_ones():
+  from openpilot.selfdrive.debug import vlog_api
+  h = 3600
+  segs = [{'state': 'ASLEEP', 'start': 0, 'end': 4 * h},
+          {'state': 'AWAKE', 'start': 4 * h, 'end': 6 * h, 'vMax': 14.5},          # stuck: 2 h, nothing going on
+          {'state': 'AWAKE', 'start': 6 * h + 300, 'end': 7 * h, 'vMax': 14.6},   # same stretch, joined
+          {'state': 'AWAKE', 'start': 10 * h, 'end': 10 * h + 1800, 'vMax': 14.4},  # 30 min: normal wake
+          {'state': 'AWAKE', 'start': 20 * h, 'end': 22 * h, 'vMax': 14.7}]        # charging
+  sessions = [{'type': 'PARKED', 'start': 0, 'end': 12 * h, 'flags': []},
+              {'type': 'AC_CHARGE', 'start': 20 * h, 'end': 22 * h}]
+  stuck = vlog_api.stuck_awake(segs, sessions)
+  assert [(a['start'], a['end']) for a in stuck] == [(4 * h, 7 * h)]
+  assert sessions[0]['stuckAwakeS'] == 3 * h and 'stuck-awake' in sessions[0]['flags']

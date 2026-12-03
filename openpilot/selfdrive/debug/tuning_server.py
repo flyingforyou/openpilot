@@ -4450,6 +4450,7 @@ a.dl{color:var(--radar);text-decoration:none;font-family:var(--m);font-size:11px
     <span style="--c:var(--sleep)">잠듦 (기기는 켜짐)</span><span style="--c:var(--ok)">충전 기록 있음</span>
     <span style="--c:repeating-linear-gradient(45deg,var(--dim) 0 2px,transparent 2px 5px)">하네스 전원 없음 (차 밖)</span>
     <span style="--c:var(--bad)">기기 꺼짐 (기록 없음)</span></div>
+  <div class="hint" id="stuckawake" style="border-top:1px solid var(--line)"></div>
 </div>
 
 <div class="grp">
@@ -4515,7 +4516,15 @@ function renderNow(d){
     +tile('SOC (계기판)',f(v.socDisplay,1),'%',v.bmsState!=null?'BMS '+(BMS[v.bmsState]||v.bmsState):'');
   $('sub').textContent=`업데이트 ${dt(d.now)} · 세션 ${d.sessions.length} · 건강 스냅샷 ${d.health.length} · 예전 live.jsonl ${d.replayRows}줄 재분석`;
 }
+function renderStuck(d){
+  const st=(d.stuckAwake||[]).slice().reverse();
+  $('stuckawake').innerHTML=st.length
+    ?`<span class="warn">주차 중 1시간 넘게 잠들지 못한 경우 ${st.length}회</span> (전원 기록 기간 중, 충전·주행 제외): `
+      +st.map(a=>`${dt(a.start)} ~ ${dt(a.end).slice(-5)} (${dur(a.durationS)})`).join(' · ')
+    :'주차 중 1시간 넘게 잠들지 못한 경우: 없음 (충전·주행 제외)';
+}
 function renderPower(d){
+  renderStuck(d);
   const segs=d.power||[];
   $('pwfrom').textContent=d.powerFrom?dt(d.powerFrom)+'부터':'';
   const charges=(d.sessions||[]).filter(s=>s.type.includes('CHARGE'));
@@ -4534,7 +4543,7 @@ function renderPower(d){
 }
 const cov=s=>s.coverage!=null?s.coverage:s.missingRate==null?1:1-s.missingRate;
 function renderSessions(d){
-  $('sess').innerHTML=d.sessions.map((s,i)=>`<tr data-i="${i}"${selS===s.start?' class="sel"':''}><td>${dt(s.start)}</td><td><span class="tag ${s.type}">${MODE[s.type]||s.type}</span>${s.endCause?`<br><span class="${ENDC[s.endCause][1]}" style="font-size:10.5px">${ENDC[s.endCause][0]}</span>`:''}</td>
+  $('sess').innerHTML=d.sessions.map((s,i)=>`<tr data-i="${i}"${selS===s.start?' class="sel"':''}><td>${dt(s.start)}</td><td><span class="tag ${s.type}">${MODE[s.type]||s.type}</span>${s.stuckAwakeS?`<br><span class="warn" style="font-size:10.5px" title="주차 중 1시간 넘게 잠들지 못함">못 잠 ${dur(s.stuckAwakeS)}</span>`:''}${s.endCause?`<br><span class="${ENDC[s.endCause][1]}" style="font-size:10.5px">${ENDC[s.endCause][0]}</span>`:''}</td>
     <td class="r">${dur(s.durationS)}</td><td class="r">${s.socStart==null?'–':f(s.socStart)+'→'+f(s.socEnd)}%</td>
     <td class="r">${f(s.kwhIn,2)}</td><td class="r">${f(s.kwhOut,2)}</td><td class="r">${f(s.avgKw)}</td>
     <td class="r">${s.type==='DRIVE'?f(s.kwMin):f(s.kwMax)}</td><td class="r">${s.miles==null?'–':f(s.miles)+' mi'}${s.avgMph!=null?`<br><span class="na" style="font-size:10.5px">${f(s.avgMph,0)} mph</span>`:''}</td>
@@ -4600,6 +4609,7 @@ async function openSession(s){
       +kv('동글 기록',s.coverage!=null?`${Math.round(s.coverage*100)}% · ${s.parts||0}구간`+(s.partList?' ('+s.partList.map(p=>dt(p.start).slice(-5)+'~'+dt(p.end).slice(-5)).join(', ')+')':''):'–')
       +(s.movingS!=null?kv('움직인 시간',dur(s.movingS)):'')+kv('회생 (기록 구간)',`${f(s.regenKwh,2)} kWh`):'')
     +(s.min10to80!=null?kv('10→80% (실측)',s.min10to80+'분'):'')+(s.min20to80!=null?kv('20→80% (실측)',s.min20to80+'분'):'')
+    +(s.stuckAwakeS?kv('주차 중 못 잠든 시간',`<span class="warn">${dur(s.stuckAwakeS)}</span> <span class="na">(DC-DC 켜진 채 충전·주행 없음, 1시간 이상)</span>`):'')
     +kv('기록 / 누락 시간',`${dur(s.coveredS)} / ${dur(s.gapS)}`)
     +kv('SOC 변화',s.socStart==null?'–':`${f(s.socStart)} → ${f(s.socEnd)}% (${s.socEnd-s.socStart>=0?'+':''}${f(s.socEnd-s.socStart)})`)
     +kv('모듈 평균 온도 변화',s.tempStart==null?'–':`${f(s.tempStart)} → ${f(s.tempEnd)} °C (${s.tempEnd-s.tempStart>=0?'+':''}${f(s.tempEnd-s.tempStart)})`)

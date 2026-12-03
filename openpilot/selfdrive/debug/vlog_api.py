@@ -517,9 +517,45 @@ def overview() -> dict:
   health = vlog.read_jsonl(os.path.join(VLOG_DIR, 'health.jsonl'))
   rows = power_rows()
   segs = vlog.power_segments(rows)
+  stuck = stuck_awake(segs, sessions)
   return {'now': time.time(), 'status': _status(), 'sessions': sessions[:300], 'events': events, 'health': health,
           'power': segs, 'powerFrom': rows[0]['t'] if rows else None, 'replayRows': rep['rows'],
-          'chargeCheck': charge_check(segs, sessions)}
+          'chargeCheck': charge_check(segs, sessions), 'stuckAwake': stuck}
+
+
+STUCK_AWAKE_MIN_S = 3600   # parked and awake this long with nothing to show for it
+STUCK_AWAKE_JOIN_S = 600   # AWAKE stretches this close together are one
+
+
+def stuck_awake(segs: list, sessions: list) -> list:
+  """Parked stretches where the car stayed awake (DC-DC on) for STUCK_AWAKE_MIN_S or more with no
+  drive or charge in them. Normally it wakes for a few minutes and sleeps again; on 11/27 (05:03,
+  2.5 h) and 12/02 (23:27, 7.7 h, 1.2 kWh) it ran its wake-up pump check and then never went back to
+  sleep until driven. Each PARKED session it falls in gets stuckAwakeS and the 'stuck-awake' flag."""
+  busy = [(x['start'], x['end']) for x in sessions if x.get('type') != 'PARKED']
+  out: list = []
+  for g in sorted((g for g in segs if g.get('state') == 'AWAKE'), key=lambda g: g['start']):
+    if out and g['start'] - out[-1]['end'] <= STUCK_AWAKE_JOIN_S:
+      out[-1]['end'] = max(out[-1]['end'], g['end'])
+      out[-1]['vMax'] = max(filter(None, (out[-1]['vMax'], g.get('vMax'))), default=None)
+    else:
+      out.append({'start': g['start'], 'end': g['end'], 'vMax': g.get('vMax')})
+  stuck = []
+  for a in out:
+    if a['end'] - a['start'] < STUCK_AWAKE_MIN_S:
+      continue
+    if any(min(b, a['end']) - max(s0, a['start']) > 300 for s0, b in busy):
+      continue
+    a['durationS'] = round(a['end'] - a['start'])
+    stuck.append(a)
+  for x in sessions:
+    if x.get('type') != 'PARKED':
+      continue
+    ov = sum(max(0.0, min(x['end'], a['end']) - max(x['start'], a['start'])) for a in stuck)
+    if ov > 0:
+      x['stuckAwakeS'] = round(ov)
+      x['flags'] = sorted(set(x.get('flags') or []) | {'stuck-awake'})
+  return stuck
 
 
 def series(start: float, end: float, limit: int = 1500) -> list:
