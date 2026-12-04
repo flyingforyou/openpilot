@@ -362,6 +362,26 @@ class TestTeslaHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyTest, c
     """Without the flag the factory's object list reaches the cluster untouched."""
     self.assertNotEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_object))
 
+  def test_ic_frames_replaced_only_with_ic_integration_while_engaged(self):
+    """DAS_lanes/AutopilotStatus/DAS_telemetry are cluster-only clones: blocked from the camera
+    and sendable by openpilot only with IC integration on and controls allowed."""
+    ic = (0x239, 0x399, 0x3A9)
+    for addr in ic:
+      self.assertNotEqual(-1, self.safety.safety_fwd_hook(2, addr))
+      self.assertFalse(self._tx(make_msg(0, addr, 8)))
+    self.safety.set_safety_hooks(CarParams.SafetyModel.teslaLegacy,
+                                 int(TeslaSafetyFlags.FLAG_HW1 | TeslaSafetyFlags.LONG_CONTROL |
+                                     TeslaSafetyFlags.IC_INTEGRATION))
+    self.safety.init_tests()
+    self.safety.set_controls_allowed(False)
+    for addr in ic:
+      self.assertNotEqual(-1, self.safety.safety_fwd_hook(2, addr))
+      self.assertFalse(self._tx(make_msg(0, addr, 8)))
+    self.safety.set_controls_allowed(True)
+    for addr in ic:
+      self.assertEqual(-1, self.safety.safety_fwd_hook(2, addr))
+      self.assertTrue(self._tx(make_msg(0, addr, 8)))
+
   def _stalk_msg(self, lever):
     return make_msg(0, MSG_STW_ACTN_RQ, 8, dat=bytes([lever & 0x3F, 0, 0, 0, 0, 0, 0, 0]))
 

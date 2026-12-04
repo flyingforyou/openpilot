@@ -36,6 +36,10 @@ class TeslaCANRaven:
       values.update(overrides)
     return self.packers[CANBUS.party].make_can_msg("DAS_lanes", CANBUS.party, values)
 
+  def create_ic_telemetry(self, base_values):
+    """Clone one factory 0x3A9 frame, all 64 bits (DAS_telemetryRest carries the upper five bytes)."""
+    return self.packers[CANBUS.party].make_can_msg("DAS_telemetry", CANBUS.party, dict(base_values))
+
   def create_ic_leads(self, lead1, lead2):
     """Create Unity-style display-only group-0 0x309 from openpilot radar leads."""
     # An unused slot must be SATURATED, not zeroed: the factory pins an empty slot's distance to

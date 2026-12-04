@@ -833,6 +833,7 @@ BO_ 937 DAS_telemetry: 8 XXX
  SG_ DAS_telRightMarkerColor : 20|2@1+ (1,0) [0|3] "" XXX
  SG_ DAS_telLeftLaneCrossing : 22|1@1+ (1,0) [0|1] "" XXX
  SG_ DAS_telRightLaneCrossing : 23|1@1+ (1,0) [0|1] "" XXX
+ SG_ DAS_telemetryRest : 24|40@1+ (1,0) [0|1099511627775] "" XXX
 
 BO_ 537 DAS_pscControl: 3 DAS
  SG_ DAS_pscControlCounter : 0|4@1+ (1,0) [0|15] "" PARK,APS

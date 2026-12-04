@@ -291,9 +291,10 @@ static bool tesla_legacy_tx_hook(const CANPacket_t *msg) {
     }
   }
 
-  // 0x239/0x399 are visualization-only replacements. They may leave only when the AP1 IC
-  // integration is explicitly enabled and openpilot currently owns controls.
-  if ((msg->addr == 0x239U) || (msg->addr == 0x399U)) {
+  // 0x239/0x399/0x3A9 are visualization-only replacements. They may leave only when the AP1 IC
+  // integration is explicitly enabled and openpilot currently owns controls. 0x3A9 is
+  // DAS_telemetry, the per-line marker quality the cluster may fade lines on.
+  if ((msg->addr == 0x239U) || (msg->addr == 0x399U) || (msg->addr == 0x3A9U)) {
     if (!tesla_legacy_ic_integration || !controls_allowed) {
       violation = true;
     }
@@ -381,7 +382,7 @@ static bool tesla_legacy_fwd_hook(int bus_num, int addr) {
     // only its cluster lane/status frames so the IC sees a single counter sequence: carcontroller
     // re-sends the same factory counter with the visualization fields changed. DAS_object stays
     // shared/additive on purpose.
-    if (tesla_legacy_ic_integration && controls_allowed && ((addr == 0x239) || (addr == 0x399))) {
+    if (tesla_legacy_ic_integration && controls_allowed && ((addr == 0x239) || (addr == 0x399) || (addr == 0x3A9))) {
       block_msg = true;
     }
 
@@ -452,6 +453,7 @@ static safety_config tesla_legacy_init(uint16_t param) {
     {0x309, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_object
     {0x239, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_lanes (IC only)
     {0x399, 0, 8, .check_relay = false, .disable_static_blocking = true},  // AutopilotStatus (IC only)
+    {0x3A9, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_telemetry (IC only)
     {0x45, 0, 8, .check_relay = false, .disable_static_blocking = true},   // STW_ACTN_RQ
   };
 
@@ -462,6 +464,7 @@ static safety_config tesla_legacy_init(uint16_t param) {
     {0x309, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_object
     {0x239, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_lanes (IC only)
     {0x399, 0, 8, .check_relay = false, .disable_static_blocking = true},  // AutopilotStatus (IC only)
+    {0x3A9, 0, 8, .check_relay = false, .disable_static_blocking = true},  // DAS_telemetry (IC only)
     {0x45, 0, 8, .check_relay = false, .disable_static_blocking = true},   // STW_ACTN_RQ
   };
 

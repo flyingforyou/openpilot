@@ -1,6 +1,6 @@
 import numpy as np
 from opendbc.can import CANPacker
-from opendbc.car import Bus, structs
+from opendbc.car import DT_CTRL, Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
 from opendbc.car.interfaces import CarControllerBase
@@ -8,6 +8,7 @@ from opendbc.car.tesla.teslacan import TeslaCAN
 from opendbc.car.tesla.teslacan_legacy import TeslaCANRaven
 from opendbc.car.tesla.coop_steering import CoopSteeringCarController
 from opendbc.car.tesla.das_object import LEAD_VEHICLES
+from opendbc.car.tesla.ic_lane_fill import IcLaneFill
 from opendbc.car.tesla.values import CarControllerParams, CANBUS, LEGACY_CARS, CAR, StalkLever, TeslaFlags
 from opendbc.car.vehicle_model import VehicleModel
 
@@ -63,6 +64,10 @@ class CarController(CarControllerBase):
     self.ic_last_lanes_nanos = 0
     self.ic_last_status_nanos = 0
     self.ic_last_lead_frames = 0
+    # openpilot's (left, right) ego line probabilities, set by card from drivingModelData; None
+    # when there is no fresh model. Fills lines the factory dropped -- see ic_lane_fill.py.
+    self.ic_lane_probs = None
+    self.ic_lane_fill = IcLaneFill(DT_CTRL)
     # Follow the driver's hands rather than letting go of the wheel. Off unless opted in.
     self.coop_steering = bool(CP.flags & TeslaFlags.COOP_STEER) and CP.carFingerprint in LEGACY_CARS
     self.coop_steer = CoopSteeringCarController()
@@ -165,9 +170,15 @@ class CarController(CarControllerBase):
     self.ic_last_lead_frames = lead_frames
     send_leads = on and self.ic_radar is not None and (self.frame % 10 == 0 or factory_lead_frame)
 
+    self.ic_lane_fill.update(self.ic_lane_probs if on else None)
     if new_lane_frame:
-      sends.append(self.tesla_can.create_ic_lanes(CS.das_lanes, {}))
+      sends.append(self.tesla_can.create_ic_lanes(self.ic_lane_fill.lanes(CS.das_lanes), {}))
       self.ic_last_lanes_nanos = CS.das_lanes_nanos
+
+    # DAS_telemetry is blocked whole while engaged (panda sees only the address, not the mux), so
+    # every factory frame goes back out, mux 0 with the lines openpilot still holds filled in.
+    for tel in getattr(CS, "das_telemetry_frames", []):
+      sends.append(self.tesla_can.create_ic_telemetry(self.ic_lane_fill.telemetry(tel)))
 
     if CS.autopilot_status is not None and CS.autopilot_status_nanos != self.ic_last_status_nanos:
       # autopilotStatus stays pinned at Active while on, full stop -- flipping it to AVAILABLE(2)

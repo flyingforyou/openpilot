@@ -304,6 +304,7 @@ class CarState(CarStateBase):
     # AP1 camera's lane marker classification (type/colour/quality). Captured for decoding; see
     # where it is filled in for why nothing consumes it yet.
     self.das_telemetry: dict | None = None
+    self.das_telemetry_frames: list[dict] = []
     # The factory's latest DAS_object frame per group, kept only when the cluster workaround is on.
     # (group, object id) -> [frames since last seen, DasVehicle]
     self.das_vehicles: dict[tuple[int, int], list] = {}
@@ -529,6 +530,10 @@ class CarState(CarStateBase):
         # change on an enum we have not decoded would be guessing. Decode it from real drives
         # first, then use it.
         self.das_telemetry = dict(cp_ap_party.vl["DAS_telemetry"])  # lazy-registers 0x3a9
+        # Every 0x3A9 frame this cycle, in order, for the cluster clone. The message is
+        # multiplexed (mux 0 at 10 Hz, 7 and 8 now and then) and panda blocks all of it while
+        # engaged, so each frame -- not just the latest -- has to be re-sent.
+        self.das_telemetry_frames = self._all_frames(cp_ap_party, "DAS_telemetry")
       autopark_offered = (int(autopilot_status["DAS_autoparkReady"]) == 1 or
                           int(autopilot_status["DAS_autoparkWaitingForBrake"]) == 1)
 
@@ -755,6 +760,18 @@ class CarState(CarStateBase):
         self.das_vehicles[(veh.group, veh.obj_id)] = [0, veh]
 
     self._age_das_vehicles(ret)
+
+  @staticmethod
+  def _all_frames(cp, name) -> list[dict]:
+    """The frames of one message received since the last update, oldest first."""
+    frames = cp.vl_all.get(name)
+    if not frames:
+      return []
+    names = list(frames)
+    columns = [frames[n] for n in names]
+    if len({len(c) for c in columns}) != 1:
+      return []
+    return [dict(zip(names, row, strict=True)) for row in zip(*columns, strict=True)]
 
   def _age_das_vehicles(self, ret: structs.CarState) -> None:
     """Count everything held one frame older, drop what has gone quiet, publish the rest."""

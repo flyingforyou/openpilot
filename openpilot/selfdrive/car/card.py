@@ -66,7 +66,7 @@ class Car:
 
   def __init__(self, CI=None, RI=None) -> None:
     self.can_sock = messaging.sub_sock('can', timeout=20)
-    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'radarState'])
+    self.sm = messaging.SubMaster(['pandaStates', 'carControl', 'onroadEvents', 'radarState', 'drivingModelData'])
     self.pm = messaging.PubMaster(['sendcan', 'carState', 'carParams', 'carOutput', 'radarTracks'])
 
     self.can_rcv_cum_timeout_counter = 0
@@ -341,6 +341,13 @@ class Car:
       # local to the Tesla controller instead of extending CarControl just for HUD data.
       if self.CP.flags & TeslaFlags.IC_INTEGRATION.value and self.CI.CC is not None:
         self.CI.CC.ic_radar = self.sm['radarState']
+        # Ego line probabilities for filling in lines the factory camera dropped (ic_lane_fill.py).
+        # drivingModelData rather than modelV2: it carries exactly these, at a fraction of the size.
+        if self.sm.alive['drivingModelData'] and self.sm.valid['drivingModelData']:
+          llm = self.sm['drivingModelData'].laneLineMeta
+          self.CI.CC.ic_lane_probs = (llm.leftProb, llm.rightProb)
+        else:
+          self.CI.CC.ic_lane_probs = None
         # Live switch, so it can be toggled from /live without a restart. Re-read at ~2 Hz.
         self._ic_frame += 1
         if self._ic_frame % 50 == 0:
