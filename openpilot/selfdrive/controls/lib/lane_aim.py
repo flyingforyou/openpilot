@@ -32,6 +32,11 @@ and lateral jerk on those exits rose x1.15-1.18 over no aim at all. Replayed ove
 lateral_windows.txt: 0.4 s jerk x1.036 (worst bend x1.18), 1.0 s x1.018 (x1.10), 1.5 s on the 13
 curvy ones x1.012 (x1.08) -- but each step slower leaves the car further out after the exit, worst
 0.32 -> 0.39 -> 0.43 m on 02e0 seg 57. 1.2 s sits between.
+
+Everything above was tuned on the stock model (CD210), and it is only run with that model
+(AIM_MODELS). Upstream's Crumbly Cheddar, replayed over the same 27 bends (12/04), already holds
+the middle of the lane on its own -- inside -0.008 m without any aim -- and with aim on it was
+pushed 0.05 m to the outside instead.
 """
 import numpy as np
 
@@ -52,6 +57,11 @@ AIM_MIN_V = 10.0          # m/s
 AIM_MIN_PROB = 0.5
 AIM_LANE_WIDTH = (2.6, 4.6)   # m; outside it the two lines are not one lane
 DEFAULT_HEIGHT = 1.22     # m, camera above the road when the calibration has not said
+AIM_MODELS = ("stock",)   # driving model ids the aim was tuned on (stock = CD210)
+
+
+def aim_allowed(model_id: str) -> bool:
+  return model_id in AIM_MODELS
 
 
 def shifted_warp(device_from_calib_euler, intrinsics, bigmodel_frame: bool, shift: float, height: float) -> np.ndarray:

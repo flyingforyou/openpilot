@@ -188,3 +188,12 @@ class TestRoadFrame:
       kb = b.update(0.001, road, 30.0, True, 0.0, 0.0, True, True, True, False, False)
     assert a._correction != 0.0
     assert kb == pytest.approx(ka, abs=1e-9)
+
+
+class TestModelGate:
+  def test_only_the_stock_model(self):
+    from openpilot.selfdrive.controls.lib.lane_aim import aim_allowed
+    from openpilot.selfdrive.modeld.model_manager import STOCK_MODEL_ID
+    assert aim_allowed(STOCK_MODEL_ID)
+    assert not aim_allowed("ccm")
+    assert not aim_allowed("")

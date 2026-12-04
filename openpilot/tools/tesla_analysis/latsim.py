@@ -48,7 +48,11 @@ def _heavy():
   from openpilot.selfdrive.modeld.constants import ModelConstants
   M.modeld_pkl_path = lambda usbgpu: f'{S}/driving_tinygrad.pkl'
   M.open_file_chunked = lambda p: open(p, 'rb')
-  M.get_tg_input_devices = lambda name, usbgpu: {'WARP_DEV': 'CPU', 'QUEUE_DEV': 'CPU'}
+  # inputs live where the artifact was compiled: CPU, or e.g. DEV=AMD for this PC's iGPU (~40x faster)
+  # (compile with WARP_DEV=CPU there: camera frames are wrapped host memory, which only the CPU warp can read)
+  dev = os.environ['DEV'].split(':')[0]
+  warp_dev = os.environ.get('WARP_DEV', dev)
+  M.get_tg_input_devices = lambda name, usbgpu: {'WARP_DEV': warp_dev, 'QUEUE_DEV': dev}
   import pickle
   M.load_external_artifact = lambda model_id: pickle.load(open(f'{S}/{model_id}_driving_tinygrad.pkl', 'rb'))
 

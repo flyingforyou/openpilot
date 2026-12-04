@@ -25,7 +25,7 @@ from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.overtake_block import OvertakeBlock
-from openpilot.selfdrive.controls.lib.lane_aim import LaneAim, shifted_warp, DEFAULT_HEIGHT, to_road_frame, lat_accel_ahead
+from openpilot.selfdrive.controls.lib.lane_aim import LaneAim, aim_allowed, shifted_warp, DEFAULT_HEIGHT, to_road_frame, lat_accel_ahead
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan, \
                                                            get_lat_smooth_seconds_dynamic
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
@@ -506,7 +506,13 @@ def main(demo=False):
   # Where the model aims in a bend (LaneCenteringAim): see lane_aim.py. The shift it holds is what
   # the next frame is warped with.
   LA = LaneAim()
+  # Tuned on the stock model only; another model running here never gets the shift (lane_aim.AIM_MODELS).
+  aim_model_ok = aim_allowed(model.model_id)
+  if not aim_model_ok:
+    cloudlog.warning(f"lane aim: off for driving model {model.model_id}")
   def read_aim_enabled() -> bool:
+    if not aim_model_ok:
+      return False
     # an unreadable key must leave the feature off, not stop the model
     try:
       return bool(params.get_bool("LaneCenteringAim"))

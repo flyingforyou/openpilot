@@ -6,7 +6,7 @@ zeros every frame runs and looks plausible for the first four frames -- it only 
 every fourth -- so the order is pinned here with a toy model rather than left to a drive.
 """
 import numpy as np
-from tinygrad import Tensor, TinyJit
+from tinygrad import Device, Tensor, TinyJit
 
 from openpilot.selfdrive.modeld.compile_modeld import (get_stateful_npy_shapes, is_stateful, make_run_policy_stateful,
                                                        make_stateful_input_queues, state_pairs)
@@ -47,7 +47,7 @@ def test_outputs_see_the_old_state_and_the_state_moves_on():
             'next_state_a': a + 1 + inputs['new_img'].float().sum()}
 
   states = state_pairs(meta)
-  q, npy = make_stateful_input_queues(meta['input_shapes'], {'state_a': 'float32'}, 'CPU')
+  q, npy = make_stateful_input_queues(meta['input_shapes'], {'state_a': 'float32'}, Device.DEFAULT)
   run = TinyJit(make_run_policy_stateful(model, meta, states), prune=True)
   seen = []
   for i in range(5):
