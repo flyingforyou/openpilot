@@ -18,7 +18,14 @@ does not see opening up, the command is capped so the car arrives at the speed t
 LAT_TARGET -- the 2.2-2.5 m/s^2 the clean passes of this turn ran at -- and then holds (HOLD_ACCEL)
 rather than going on to the cruise target. Measured from the curvature, not the lateral
 acceleration already reached: at 1.5 m/s^2 the 12/02 car was already at 29 km/h. It only lowers the
-command (braking is never touched) and lets go at RELEASE_JERK once the turn opens.
+command and lets go at RELEASE_JERK once the turn opens.
+
+A car that rolls in above the turn's speed is slowed by up to MAX_DECEL (12/04: no stop at the light,
+31-32 km/h through the same turn, 3.0 m/s^2, felt like over-steering). Closed loop over 50 turns,
+against holding only: peak lateral p90 3.44 -> 3.08 m/s^2, turns above 2.8 19 -> 14, braking added in
+8 of 50 by at most 0.57 m/s^2, exit speed unchanged (worst -1.6 km/h); 12/04 31 -> 29 km/h. Gating the
+slowing on the car already turning (to stop the plan overcalling) cost most of that and the one case
+it looked like overcalling (026f seg 26) was the approach to a 3.3 m/s^2 turn 15 s later.
 """
 import numpy as np
 
@@ -30,6 +37,7 @@ LOOKAHEAD_T = (0.5, 3.0) # s, the stretch of the model's plan read for the tight
                          # turn tightened from 21 to 36 /km over its last 3 s, which 1 s ahead never saw
 CATCH_T = 1.5            # s to close the gap to the turn's speed, so it is met without overshooting
 HOLD_ACCEL = 0.15        # m/s^2, what is still allowed at the turn's speed
+MAX_DECEL = 0.6          # m/s^2 it may slow by when the car comes in above the turn's speed (0: never brakes)
 RELEASE_DWELL = 0.5      # s the turn has to stay open before the cap lets go
 RELEASE_JERK = 1.5       # m/s^3, how fast the cap lets go
 ENGAGE_JERK = 1.5        # m/s^3, how fast it closes in, from the command it finds
@@ -66,7 +74,11 @@ class TurnAccelHold:
     if self.holding:
       if turning:
         v_turn = (LAT_TARGET / k) ** 0.5
-        target = max(HOLD_ACCEL, (v_turn - v_ego) / CATCH_T)
+        if v_ego <= v_turn:
+          target = max(HOLD_ACCEL, (v_turn - v_ego) / CATCH_T)
+        else:
+          # continuous with the line above at v_turn; slows a car that rolled in too fast
+          target = max(-MAX_DECEL, HOLD_ACCEL + (v_turn - v_ego) / CATCH_T)
         cap = a_cmd if self.cap is None else self.cap
         self.cap = float(np.clip(target, cap - ENGAGE_JERK * self.dt, cap + RELEASE_JERK * self.dt))
     elif self.cap is not None:

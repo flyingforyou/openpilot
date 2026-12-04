@@ -37,19 +37,36 @@ def test_holds_at_the_turns_speed():
   assert run(TurnAccelHold(DT), 1.5, v_turn - 4, k, k, 40) > 1.0
 
 
-def test_never_raises_or_touches_braking():
+def test_never_raises_or_adds_braking_at_or_below_the_turns_speed():
   k = 1 / 30.
+  v_turn = (tah.LAT_TARGET / k) ** 0.5
   for a in (-2.0, -0.3, 0.0, 0.1):
-    assert run(TurnAccelHold(DT), a, 10.0, k, k, 40) == a
+    assert run(TurnAccelHold(DT), a, v_turn, k, k, 40) == a
+
+
+def test_slows_a_car_that_came_in_too_fast_by_at_most_max_decel():
+  k = 1 / 30.
+  v_turn = (tah.LAT_TARGET / k) ** 0.5
+  h = TurnAccelHold(DT)
+  out = [h.update(1.0, v_turn + 1.5, k, k) for _ in range(80)]
+  assert min(out) >= -tah.MAX_DECEL - 1e-9
+  assert out[-1] == -tah.MAX_DECEL
+  # closes in at ENGAGE_JERK, not in a step
+  assert max(abs(b - a) for a, b in zip(out, out[1:], strict=False)) <= tah.ENGAGE_JERK * DT + 1e-9
+  # firmer braking already in the command is left as it is
+  assert run(TurnAccelHold(DT), -2.0, v_turn + 1.5, k, k, 80) == -2.0
+  # just above the turn's speed it eases off rather than braking
+  assert run(TurnAccelHold(DT), 1.0, v_turn + 0.1, k, k, 80) > 0.0
 
 
 def test_lets_go_once_the_turn_opens():
   k = 1 / 30.
+  v = (tah.LAT_TARGET / k) ** 0.5
   h = TurnAccelHold(DT)
-  run(h, 1.5, 9.0, k, k, 40)
+  run(h, 1.5, v, k, k, 40)
   # opening: the curvature ahead below OPEN_RATIO of now; the dwell, then RELEASE_JERK back up
-  assert run(h, 1.5, 9.0, k, 0.3 * k, int(tah.RELEASE_DWELL / DT) - 1) == tah.HOLD_ACCEL
-  assert run(h, 1.5, 9.0, k, 0.3 * k, int(1.5 / tah.RELEASE_JERK / DT) + 2) == 1.5
+  assert abs(run(h, 1.5, v, k, 0.3 * k, int(tah.RELEASE_DWELL / DT) - 1) - tah.HOLD_ACCEL) < 1e-9
+  assert run(h, 1.5, v, k, 0.3 * k, int(1.5 / tah.RELEASE_JERK / DT) + 2) == 1.5
   assert h.cap is None
 
 
