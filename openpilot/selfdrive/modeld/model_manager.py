@@ -502,6 +502,7 @@ class ModelManager:
   def __init__(self, params):
     self.params = params
     self.lock = threading.Lock()
+    self.downloads: dict[str, _Download] = {}
     self.onroad = self._onroad
 
   def _onroad(self) -> bool:
@@ -509,7 +510,6 @@ class ModelManager:
       return bool(self.params.get_bool("IsOnroad"))
     except Exception:
       return False
-    self.downloads: dict[str, _Download] = {}
 
   # -- queries ---------------------------------------------------------------
 

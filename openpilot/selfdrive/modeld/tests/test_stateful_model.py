@@ -56,3 +56,20 @@ def test_outputs_see_the_old_state_and_the_state_moves_on():
     seen.append(out.numpy()[0].tolist())
   # frame i is computed from i increments of 1 on three elements, and sees this frame's desire
   assert seen == [[3.0 * i, float(i)] for i in range(5)]
+
+
+def test_model_manager_lists_the_catalog():
+  """The selector page reads this on every load; a broken constructor blanks the whole list."""
+  from openpilot.selfdrive.modeld.model_manager import ModelManager
+
+  class FakeParams:
+    def get(self, key):
+      return None
+
+    def get_bool(self, key):
+      return False
+
+  mm = ModelManager(FakeParams())
+  ids = [m["id"] for m in mm.snapshot(False)["models"]]
+  assert ids[0] == "stock" and "ccm" in ids
+  assert mm.onroad() is False
