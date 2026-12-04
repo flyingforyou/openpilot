@@ -29,7 +29,7 @@ from openpilot.selfdrive.controls.lib.lane_aim import LaneAim, shifted_warp, DEF
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, should_stop, smooth_value, get_curvature_from_plan, \
                                                            get_lat_smooth_seconds_dynamic
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
-from openpilot.selfdrive.modeld.compile_modeld import (make_input_queues, make_split_input_queues,
+from openpilot.selfdrive.modeld.compile_modeld import (make_input_queues, make_split_input_queues, make_stateful_input_queues,
                                                        WARP_INPUTS, LEGACY_WARP_INPUTS, POLICY_INPUTS)
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.common.file_chunker import open_file_chunked
@@ -220,6 +220,7 @@ class ModelState:
     if self.model_type not in SUPPORTED_MODEL_TYPES:
       raise ValueError(f"unsupported model_type {self.model_type!r}")
     self.split = self.model_type in SPLIT_MODEL_TYPES
+    self.stateful = bool(jits.get('stateful')) and not self.split
 
     self.prev_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
     self.usbgpu = usbgpu
@@ -253,9 +254,18 @@ class ModelState:
       model_meta = metadata.get('model', metadata)
       self.input_shapes = model_meta['input_shapes']
       self.output_slices = model_meta['output_slices']
-      self._make_queues = partial(make_input_queues, self.input_shapes, self.frame_skip)
+      # A stateful model (upstream's Cheddar line) takes only the current frame and hands its
+      # image, feature and desire history back as next_* outputs; the compiled policy writes
+      # them back into its own state queues, so modeld just keeps those queues alive.
+      if self.stateful:
+        self._make_queues = partial(make_stateful_input_queues, self.input_shapes, model_meta['state_dtypes'])
+      else:
+        self._make_queues = partial(make_input_queues, self.input_shapes, self.frame_skip)
 
-    self.vision_input_names = [k for k in self.input_shapes if 'img' in k]
+    # The camera streams the model is fed from. A stateful model's inputs are new_img and its
+    # state_img_q, neither of which is a camera, so it uses the same two streams as the rest.
+    self.vision_input_names = ['img', 'big_img'] if self.stateful \
+      else [k for k in self.input_shapes if 'img' in k]
     self.input_queues, self.npy = self._make_queues(device=self.QUEUE_DEV)
     # A combined graph hands its feature vector back for modeld to re-feed; a split one keeps
     # the history inside its own graph and has nowhere to put it.

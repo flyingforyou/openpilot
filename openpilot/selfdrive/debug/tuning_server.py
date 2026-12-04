@@ -2198,6 +2198,7 @@ function renderModels(){
     let st;
     if(m.builtin) st='Built in';
     else if(verifying) st='Verifying · 이 빌드에서 로드되는지 확인 중';
+    else if(dl&&m.stage==='compile') st='Compiling · 기기에서 컴파일 중 (수 분, 주행 시작하면 중단)';
     else if(dl) st=`Downloading ${m.progress||0}%`;
     else st=m.installed?'Installed':'Not installed';
     if(sel) st+=' · Selected';

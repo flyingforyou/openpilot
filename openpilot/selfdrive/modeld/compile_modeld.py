@@ -202,6 +202,64 @@ def make_split_input_queues(vision_input_shapes, policy_input_shapes, frame_skip
   return input_queues, npy
 
 
+def state_pairs(metadata):
+  """Inputs a stateful model hands back as next_<name>: the model keeps its own history.
+
+  Upstream's Cheddar line (and sunnypilot's Chronos) take only the current frame as new_img and
+  carry the image, feature and desire history as explicit state tensors, rolled inside the graph.
+  modeld's only job is to feed each next_<name> output back in as <name> on the next frame.
+  """
+  outs = metadata.get('output_shapes', {})
+  return [k for k in metadata['input_shapes'] if f'next_{k}' in outs]
+
+
+def is_stateful(metadata) -> bool:
+  return bool(state_pairs(metadata))
+
+
+def get_stateful_npy_shapes(input_shapes, states):
+  """Everything that is neither an image nor a state, in the order the model declares it."""
+  shapes = {k: tuple(s) for k, s in input_shapes.items() if k not in states and 'img' not in k}
+  return shapes, [math.prod(s) for s in shapes.values()]
+
+
+def make_stateful_input_queues(input_shapes, state_dtypes, device):
+  states = list(state_dtypes)
+  npy = {
+    'tfm': np.zeros((3, 3), dtype=np.float32),
+    'big_tfm': np.zeros((3, 3), dtype=np.float32),
+  }
+  input_queues = {k: Tensor(v, device='NPY').realize() for k, v in npy.items()}
+  shapes, sizes = get_stateful_npy_shapes(input_shapes, states)
+  packed_npy_inputs = np.zeros(sum(sizes), dtype=np.float32)
+  npy.update({k: v.reshape(s) for (k, s), v in zip(shapes.items(), np.split(packed_npy_inputs, np.cumsum(sizes[:-1])), strict=True)})
+  for k in states:
+    input_queues[k] = Tensor(np.zeros(input_shapes[k], dtype=np.dtype(state_dtypes[k])), device=device).contiguous().realize()
+  input_queues['packed_npy_inputs'] = Tensor(packed_npy_inputs, device='NPY').realize()
+  return input_queues, npy
+
+
+def make_run_policy_stateful(model_runner, model_metadata, states):
+  npy_shapes, npy_sizes = get_stateful_npy_shapes(model_metadata['input_shapes'], states)
+  image_key = next(k for k in model_metadata['input_shapes'] if 'img' in k and k not in states)
+
+  def run_policy(warped, packed_npy_inputs, **state):
+    packed_npy_inputs = packed_npy_inputs.to(Device.DEFAULT)
+    warped = warped.to(Device.DEFAULT)
+    Tensor.realize(packed_npy_inputs, warped)
+    inputs = {k: t.reshape(s) for (k, s), t in zip(npy_shapes.items(), packed_npy_inputs.split(npy_sizes), strict=True)}
+    inputs[image_key] = warped
+    inputs.update(state)
+    outs = model_runner(inputs)
+    out = outs['outputs'].cast('float32')
+    nxt = [outs[f'next_{k}'].cast(state[k].dtype).contiguous() for k in states]
+    # outputs and the next states are computed from this frame's states before any is overwritten
+    Tensor.realize(out, *nxt)
+    Tensor.realize(*[state[k].assign(n) for k, n in zip(states, nxt, strict=True)])
+    return out,
+  return run_policy
+
+
 def shift_and_sample(buf, new_val, sample_fn):
   buf.assign(buf[1:].cat(new_val, dim=0).contiguous())
   return sample_fn(buf)
@@ -338,6 +396,33 @@ if __name__ == "__main__":
 
   model_runner = OnnxRunner(model_path)
   out = {'metadata': make_metadata_dict(model_path)}
+
+  if is_stateful(out['metadata']):
+    # A stateful model ships as an external artifact for the selector, in the plain-pickle
+    # format load_external_artifact reads, not as the built-in chunked pkl.
+    states = state_pairs(out['metadata'])
+    state_dtypes = {k: np.dtype(model_runner.graph_inputs[k].dtype.fmt).name for k in states}
+    meta = dict(out['metadata'], state_dtypes=state_dtypes)
+    image_key = next(k for k in meta['input_shapes'] if 'img' in k and k not in states)
+    policy_keys = [*states, 'packed_npy_inputs']
+    run_policy_jit = TinyJit(make_run_policy_stateful(model_runner, meta, states), prune=True)
+    make_policy_queues = partial(make_stateful_input_queues, meta['input_shapes'], state_dtypes)
+    make_random_model_inputs = partial(make_random_images, keys=['warped'], shape=tuple(meta['input_shapes'][image_key]), device=WARP_DEV)
+    artifact = {'format_version': 1, 'model_type': 'supercombo', 'metadata': {'model': meta},
+                'policy_input_keys': policy_keys, 'warp_input_keys': WARP_INPUTS, 'image_history_pipeline': 'policy',
+                'frame_skip': 1, 'stateful': True}
+    artifact['run_policy'] = compile_jit(run_policy_jit, make_random_model_inputs, policy_keys, make_policy_queues)
+    for cam_w, cam_h in args.camera_resolutions:
+      nv12 = NV12Frame(cam_w, cam_h, *get_nv12_info(cam_w, cam_h))
+      make_random_warp_inputs = partial(make_random_images, keys=['frame', 'big_frame'], shape=nv12.size, device=WARP_DEV)
+      warp = TinyJit(make_warp(nv12, model_w, model_h, args.frame_skip), prune=True)
+      make_warp_queues = partial(make_stateful_input_queues, meta['input_shapes'], state_dtypes)
+      artifact[(cam_w, cam_h)] = compile_jit(warp, make_random_warp_inputs, WARP_INPUTS, make_warp_queues)
+    import pickle
+    with open(args.output, "wb") as f:
+      pickle.dump(artifact, f, protocol=5)
+    print(f"Saved stateful artifact to {args.output} ({os.path.getsize(args.output) / 1e6:.2f} MB)")
+    raise SystemExit(0)
 
   run_policy_jit = TinyJit(make_run_policy(model_runner, out['metadata'], args.frame_skip), prune=True)
 

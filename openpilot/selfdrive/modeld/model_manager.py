@@ -60,7 +60,23 @@ DRIVING_MODELS: dict[str, dict] = {
     "version": "v15",
     # vision 1c8e05fa-bb24-42ad-af22-c0e6d59a5df5/100, policy 6d9d6f8a-5c82-41f6-92aa-4c1a11eb5645/400
   },
+  # Upstream master's default since 11/25 (#39451). Published only as an ONNX, so it is fetched
+  # from comma's LFS by content hash and compiled on the device by this build's own tinygrad --
+  # no foreign pickle involved. It is a stateful model (current frame in, history carried as
+  # next_state_* outputs); compile_modeld.py builds it in that form. Checked 12/04 against
+  # onnxruntime over 30 fed-back frames: max rel error 1.2%, CD210's own level.
+  "ccm": {
+    "name": "Crumbly Cheddar (upstream 11/25)",
+    "version": "upstream",
+    # model_checkpoint 22843c35-4236-4971-bc3b-934fb0cddfc2/40960/b387361f-2abe-4fd3-b341-2f920dcd4aea/1
+    "onnx": {"oid": "962396e7909556af6a9c7bfb7ad6db01a8d2c8da0760379eb71efda004cb3548", "size": 69699272},
+  },
 }
+
+# comma's LFS server, from the upstream repo's .lfsconfig. Objects are addressed by sha256, so
+# the hash in the catalog is both the request and the check.
+LFS_BATCH_URL = "https://huggingface.co/commaai/openpilot-lfs.git/info/lfs/objects/batch"
+COMPILE_TIMEOUT = 45 * 60
 
 # The same two sources StarPilot downloads from, in the same order: the GitHub raw host, then
 # the GitLab mirror of the same tree. Both serve identical bytes -- checked against the
@@ -296,11 +312,48 @@ def artifact_status(model_id: str) -> dict:
   return entry
 
 
+def _lfs_href(oid: str, size: int) -> str:
+  body = json.dumps({"operation": "download", "transfers": ["basic"],
+                     "objects": [{"oid": oid, "size": size}]}).encode()
+  req = urllib.request.Request(LFS_BATCH_URL, data=body, method="POST",
+                               headers={"Accept": "application/vnd.git-lfs+json",
+                                        "Content-Type": "application/vnd.git-lfs+json", "User-Agent": "openpilot"})
+  with urllib.request.urlopen(req, timeout=_NET_TIMEOUT) as resp:
+    obj = json.load(resp)["objects"][0]
+  if "error" in obj:
+    raise ValueError(f"LFS: {obj['error']}")
+  return obj["actions"]["download"]["href"]
+
+
+def _compile_command(onnx: Path, out: Path) -> tuple[list[str], dict]:
+  """compile_modeld.py as the build runs it, for this device's camera resolutions."""
+  from openpilot.common.transformations.camera import _ar_ox_fisheye, _os_fisheye
+  from openpilot.common.transformations.model import MEDMODEL_INPUT_SIZE
+  from openpilot.selfdrive.modeld.constants import ModelConstants
+  here = Path(__file__).resolve()
+  root = here.parents[3]
+  w, h = MEDMODEL_INPUT_SIZE
+  cams = ' '.join(f'{c.width}x{c.height}' for c in (_ar_ox_fisheye, _os_fisheye)).split()
+  cmd = [sys.executable, str(here.parent / "compile_modeld.py"), "--model-size", f"{w}x{h}",
+         "--camera-resolutions", *cams, "--onnx", str(onnx), "--output", str(out),
+         "--frame-skip", str(ModelConstants.MODEL_RUN_FREQ // ModelConstants.MODEL_CONTEXT_FREQ)]
+  env = dict(os.environ)
+  env["PYTHONPATH"] = os.pathsep.join([str(root), str(root / "tinygrad_repo"), env.get("PYTHONPATH", "")])
+  # the build's own flags (SConscript), so the artifact matches what the built-in model runs on
+  flags = ({"DEV": "QCOM", "IMAGE": "1", "FLOAT16": "1", "NOLOCALS": "1", "JIT_BATCH_SIZE": "0", "OPENPILOT_HACKS": "1"}
+           if AGNOS else {"DEV": "CPU:LLVM"})
+  env.update(flags)
+  return cmd, env
+
+
 class _Download:
   """One in-flight download. Runs on its own thread so the HTTP handler returns immediately."""
 
-  def __init__(self, model_id: str):
+  def __init__(self, model_id: str, onroad=None):
     self.model_id = model_id
+    # Compiling uses the GPU modeld drives on. The handler refuses to start one onroad; this is
+    # for a drive that starts while a compile is still running.
+    self.onroad = onroad or (lambda: False)
     self.cancelled = threading.Event()
     self.lock = threading.Lock()
     self.done = False
@@ -348,12 +401,59 @@ class _Download:
       raise ValueError(f"checksum mismatch: got {got}, expected {expected}")
     return total, got
 
+  def _fetch_onnx(self, onnx: dict, dst: Path) -> None:
+    with self.lock:
+      self.received, self.total = 0, onnx["size"]
+    digest = hashlib.sha256()
+    with _open(_lfs_href(onnx["oid"], onnx["size"])) as resp, open(dst, "wb") as out:
+      while buf := resp.read(_CHUNK):
+        if self.cancelled.is_set():
+          raise InterruptedError("cancelled")
+        out.write(buf)
+        digest.update(buf)
+        with self.lock:
+          self.received += len(buf)
+    if digest.hexdigest() != onnx["oid"]:
+      raise ValueError(f"checksum mismatch: got {digest.hexdigest()}, expected {onnx['oid']}")
+
+  def _compile(self, onnx: Path, out: Path) -> None:
+    import time
+    with self.lock:
+      self.stage = "compile"
+    cmd, env = _compile_command(onnx, out)
+    log_path = models_dir() / f"{self.model_id}.compile.log"
+    with open(log_path, "w") as log:
+      p = subprocess.Popen(cmd, env=env, cwd=str(models_dir()), stdout=log, stderr=subprocess.STDOUT)
+      start = time.monotonic()
+      while p.poll() is None:
+        if self.cancelled.is_set() or self.onroad() or time.monotonic() - start > COMPILE_TIMEOUT:
+          p.kill()
+          p.wait()
+          why = "cancelled" if self.cancelled.is_set() else "car went onroad" if self.onroad() else "timed out"
+          raise InterruptedError(f"compile stopped: {why}")
+        time.sleep(1)
+    if p.returncode != 0:
+      tail = log_path.read_text(errors="replace").strip().splitlines()[-3:]
+      raise RuntimeError(f"compile failed (exit {p.returncode}): {' / '.join(tail)}")
+
+  def _run_onnx(self, onnx: dict) -> tuple[int, str]:
+    src = models_dir() / f"{self.model_id}.onnx{DOWNLOAD_SUFFIX}"
+    tmp = artifact_path(self.model_id).with_name(artifact_name(self.model_id) + DOWNLOAD_SUFFIX)
+    try:
+      self._fetch_onnx(onnx, src)
+      self._compile(src, tmp)
+    finally:
+      src.unlink(missing_ok=True)
+    os.replace(tmp, artifact_path(self.model_id))
+    return artifact_path(self.model_id).stat().st_size, onnx["oid"]
+
   def _run(self):
     tmp = artifact_path(self.model_id).with_name(artifact_name(self.model_id) + DOWNLOAD_SUFFIX)
     try:
       models_dir().mkdir(parents=True, exist_ok=True)
+      onnx = DRIVING_MODELS[self.model_id].get("onnx")
       last: Exception | None = None
-      for base in BASE_URLS:
+      for base in (() if onnx else BASE_URLS):
         try:
           total, got = self._fetch(base, tmp)
           break
@@ -363,10 +463,13 @@ class _Download:
           last = e
           cloudlog.warning(f"driving model {self.model_id} from {base} failed: {e}")
       else:
-        raise last or RuntimeError("no source available")
-
-      # Only now does the artifact get the name modeld looks for.
-      os.replace(tmp, artifact_path(self.model_id))
+        if not onnx:
+          raise last or RuntimeError("no source available")
+      if onnx:
+        total, got = self._run_onnx(onnx)
+      else:
+        # Only now does the artifact get the name modeld looks for.
+        os.replace(tmp, artifact_path(self.model_id))
       cloudlog.warning(f"driving model {self.model_id} installed ({total} bytes, sha256 {got})")
 
       # Intact bytes are not the same as a loadable model. Ask now, while the answer can be
@@ -399,6 +502,13 @@ class ModelManager:
   def __init__(self, params):
     self.params = params
     self.lock = threading.Lock()
+    self.onroad = self._onroad
+
+  def _onroad(self) -> bool:
+    try:
+      return bool(self.params.get_bool("IsOnroad"))
+    except Exception:
+      return False
     self.downloads: dict[str, _Download] = {}
 
   # -- queries ---------------------------------------------------------------
@@ -464,7 +574,7 @@ class ModelManager:
       existing = self.downloads.get(model_id)
       if existing is not None and not existing.done:
         return 409, {"error": "이미 내려받는 중입니다"}
-      dl = _Download(model_id)
+      dl = _Download(model_id, self.onroad)
       self.downloads[model_id] = dl
     dl.start()
     return 200, {"ok": True, "downloading": True, "progress": 0}

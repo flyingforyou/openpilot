@@ -22,6 +22,9 @@ sys.path.insert(0, '/home/compiler/openpilot'); sys.path.insert(1, '/home/compil
 import numpy as np
 
 CC = os.environ.get('CC', f'{S}/clang/usr/lib/llvm-18/bin/clang')
+# Which driving model to replay: 'stock' (driving_tinygrad.pkl) or a selector id whose artifact,
+# compiled for this CPU, sits in LATSIM_DIR as <id>_driving_tinygrad.pkl.
+MODEL = os.environ.get('LATSIM_MODEL', 'stock')
 
 
 def _heavy():
@@ -46,6 +49,8 @@ def _heavy():
   M.modeld_pkl_path = lambda usbgpu: f'{S}/driving_tinygrad.pkl'
   M.open_file_chunked = lambda p: open(p, 'rb')
   M.get_tg_input_devices = lambda name, usbgpu: {'WARP_DEV': 'CPU', 'QUEUE_DEV': 'CPU'}
+  import pickle
+  M.load_external_artifact = lambda model_id: pickle.load(open(f'{S}/{model_id}_driving_tinygrad.pkl', 'rb'))
 
 
 ACT_DELAY, ACT_TAU = 0.20, 0.08       # measured: actual curvature follows the command 0.2-0.25 s late
@@ -145,7 +150,7 @@ def run(seg, hold=None, closed=True, tclose=0.0, t0=0.0, t1=60.0, einit=0.0, e0=
   intr = {'img': dc.narrow_road.intrinsics, 'big_img': dc.wide_road.intrinsics}
   size = get_nv12_info(w, h)[3]
   bufs = {k: Buf(size) for k in fr}
-  model = M.ModelState(w, h, False)
+  model = M.ModelState(w, h, False, MODEL)
   ps = PublishState(); prev_action = log.ModelDataV2.Action()
   lcc = LaneCenteringController()
   lat_smooth_dynamic = 0.0
@@ -276,7 +281,8 @@ def _source_hash():
   h = hashlib.sha256()
   for src in SOURCES:
     h.update(open(os.path.join(ROOT, src), 'rb').read())
-  h.update(f"{os.path.getsize(os.path.join(S, 'driving_tinygrad.pkl'))} {ACT_DELAY} {ACT_TAU} {LEAD_IN}".encode())
+  pkl = 'driving_tinygrad.pkl' if MODEL == 'stock' else f'{MODEL}_driving_tinygrad.pkl'
+  h.update(f"{os.path.getsize(os.path.join(S, pkl))} {ACT_DELAY} {ACT_TAU} {LEAD_IN} {MODEL}".encode())
   return h.hexdigest()[:12]
 
 
