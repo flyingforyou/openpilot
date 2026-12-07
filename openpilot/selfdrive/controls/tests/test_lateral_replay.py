@@ -17,11 +17,14 @@ did when this was written (data/lateral_replay_baseline.json), and the curve hol
 What ships now is lane_aim.py (LaneCenteringAim), which moves what the model is shown instead of
 adding to what it asks for: it has to pass the same gate and bring the car nearer the middle.
 
-The fourth group is one exit ramp off the commute (~65 km/h, 3.3-4.1 m/s^2, next to the 4.0 lateral
-cap), passed hands-off 5/5 on the stock model. On 12/07 upstream's Crumbly Cheddar built its steering
+The fourth group is where the lane matters least and the steering most: one exit ramp off the
+commute (~65 km/h, 3.3-4.1 m/s^2, next to the 4.0 lateral cap; four passes), a second ramp with
+hardly any paint (53-63 km/h, 2.5-3.3 m/s^2; two) and the one low-speed intersection turn the car
+took hands-off (30 km/h, 2.2 m/s^2) -- all passed hands-off on the stock model. On 12/07 upstream's Crumbly Cheddar built its steering
 there too slowly (0.5 -> 2.0 m/s^2 in 2.05 s against 0.9-1.45 s) and the driver took over -- no
 bend in the first three groups is that tight that slow, so nothing here caught it. Replayed, the
-stock model stays within 0.21 m of the four logged passes and Crumbly leaves them by 3.6-4.8 m.
+stock model stays within 0.21 m of the logged passes; Crumbly leaves the exit by 3.6-4.98 m, the
+second ramp by 1.0-1.2 m and the turn by 0.65 m, and Smoked Cheddar and Cheddar fail the exit too.
 Running this file with LATSIM_MODEL=<id> checks another model against the same ramp.
 
 The replay needs what the repo does not carry -- the model compiled for this CPU, a clang for
@@ -48,8 +51,8 @@ LIMITS = {'swing': 1.10, 'jerk': 1.08}   # shipped / baseline, mean over the ben
 
 
 FIRST = 'motorway bends (11/13)'    # the nine the curve hold was measured against on the road
-EXIT = 'commute exit ramp (12/07)'  # passed by the stock model hands-off; held to the logged path
-MAX_EXIT_OFF_PATH = 0.35            # m; stock 0.07-0.21, Crumbly Cheddar 3.6-4.8
+EXIT = 'tight ramps and turns (12/07)'  # passed by the stock model hands-off; held to the logged path
+MAX_EXIT_OFF_PATH = 0.35                # m; stock 0.02-0.21, Crumbly Cheddar 0.65-4.98
 
 
 def windows(group=None, exclude=None):
@@ -159,7 +162,7 @@ class TestAimKeepsTheCarNearTheMiddle:
 
 class TestTheExitRampIsHeld:
   def test_it_is_in_the_set(self):
-    assert len(windows(EXIT)) == 4
+    assert len(windows(EXIT)) == 7
 
   def test_what_ships_follows_the_hands_off_passes(self, replays):
     runs, _ = replays

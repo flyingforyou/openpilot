@@ -35,10 +35,16 @@
 000002e4--3c22d8c102--81 7 29
 000002e0--e388fc749a--57 12 28
 # One right-hand exit off the commute, ~65 km/h, peaking at 3.3-4.1 m/s^2 -- next to the 4.0 lateral cap; stock took it 5/5 hands-off, Crumbly Cheddar (12/07, 00000306 seg 14) built its steering too slowly and the driver took over
-## commute exit ramp (12/07)
+## tight ramps and turns (12/07)
 000002ef--0a59202690--10 9 21
 000002f4--b794719c46--14 45 58
 000002f6--f41eff7b1f--13 34 46
 000002f8--a4c1e145ae--12 32 44
 # 000002f2--795710bfbe--12  -- the same exit, but the bend starts with the segment
 # 00000306--62eb37ed37--14 4 16  -- the Crumbly pass; the driver steered it, so the log is not a path to replay against
+# A second ramp (37.404,-121.947), 53-63 km/h, 2.5-3.3 m/s^2, with hardly any painted line (lane p ~0.1)
+000002f5--29468e04ac--0 12 23
+000002f7--46d7a7ed80--3 20 35
+# The one low-speed intersection turn the car took hands-off twice (37.359,-121.908), 30 km/h, 2.2 m/s^2
+000002f7--46d7a7ed80--16 28 40
+# 000002f9--faf4c11a2d--16 28 40  -- the same turn, but as driven it replays 0.78 m off its own path
