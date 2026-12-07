@@ -17,6 +17,13 @@ did when this was written (data/lateral_replay_baseline.json), and the curve hol
 What ships now is lane_aim.py (LaneCenteringAim), which moves what the model is shown instead of
 adding to what it asks for: it has to pass the same gate and bring the car nearer the middle.
 
+The fourth group is one exit ramp off the commute (~65 km/h, 3.3-4.1 m/s^2, next to the 4.0 lateral
+cap), passed hands-off 5/5 on the stock model. On 12/07 upstream's Crumbly Cheddar built its steering
+there too slowly (0.5 -> 2.0 m/s^2 in 2.05 s against 0.9-1.45 s) and the driver took over -- no
+bend in the first three groups is that tight that slow, so nothing here caught it. Replayed, the
+stock model stays within 0.21 m of the four logged passes and Crumbly leaves them by 3.6-4.8 m.
+Running this file with LATSIM_MODEL=<id> checks another model against the same ramp.
+
 The replay needs what the repo does not carry -- the model compiled for this CPU, a clang for
 tinygrad, and the segments' video (see latsim.py) -- and is skipped without them. Each run is about
 450 model frames (2-3 minutes of a core); latsim.bench caches every run on its own, keyed on the
@@ -41,10 +48,12 @@ LIMITS = {'swing': 1.10, 'jerk': 1.08}   # shipped / baseline, mean over the ben
 
 
 FIRST = 'motorway bends (11/13)'    # the nine the curve hold was measured against on the road
+EXIT = 'commute exit ramp (12/07)'  # passed by the stock model hands-off; held to the logged path
+MAX_EXIT_OFF_PATH = 0.35            # m; stock 0.07-0.21, Crumbly Cheddar 3.6-4.8
 
 
-def windows(group=None):
-  return [(seg, a, b) for seg, a, b, g in latsim.windows() if group is None or g == group]
+def windows(group=None, exclude=None):
+  return [(seg, a, b) for seg, a, b, g in latsim.windows() if (group is None or g == group) and g != exclude]
 
 
 def shipped() -> tuple[bool, bool]:
@@ -126,9 +135,11 @@ class TestAimKeepsTheCarNearTheMiddle:
   def test_it_is_what_ships(self):
     assert shipped() == AIM
 
+  # The exit ramp is tighter than anything the aim was tuned on; there it only has to hold the ramp
+  # (TestTheExitRampIsHeld), not centre the car.
   def test_nearer_the_middle_in_every_bend_that_leaned(self, replays):
     runs, _ = replays
-    for seg, _, _ in windows():
+    for seg, _, _ in windows(exclude=EXIT):
       off, aim = runs[(seg, OFF)]['inside'], runs[(seg, AIM)]['inside']
       # the sharpest curvy-road bends (02e0 64/66, 02e4 81, 0.27-0.44 m without it) lean more than AIM_MAX
       # takes back; there it has to have taken back a good part
@@ -136,7 +147,7 @@ class TestAimKeepsTheCarNearTheMiddle:
       if off > 0.15:
         assert aim < off - 0.05, f'{seg}: {off:+.2f} -> {aim:+.2f} m'
       assert aim > -0.08, f'{seg}: pushed {-aim:.2f} m to the outside'
-    assert mean(runs, AIM, 'inside') < 0.12
+    assert float(np.mean([runs[(seg, AIM)]['inside'] for seg, _, _ in windows(exclude=EXIT)])) < 0.12
 
   def test_as_steady_as_without_it(self, replays):
     runs, _ = replays
@@ -144,3 +155,14 @@ class TestAimKeepsTheCarNearTheMiddle:
     assert mean(runs, AIM, 'jerk') / mean(runs, OFF, 'jerk') < 1.04
     for seg, _, _ in windows():
       assert runs[(seg, AIM)]['jerk'] / runs[(seg, OFF)]['jerk'] < 1.10, seg
+
+
+class TestTheExitRampIsHeld:
+  def test_it_is_in_the_set(self):
+    assert len(windows(EXIT)) == 4
+
+  def test_what_ships_follows_the_hands_off_passes(self, replays):
+    runs, _ = replays
+    for seg, _, _ in windows(EXIT):
+      off = runs[(seg, shipped())]['off_path']
+      assert off < MAX_EXIT_OFF_PATH, f'{seg}: {off:.2f} m off the hands-off pass ({latsim.MODEL} model)'
