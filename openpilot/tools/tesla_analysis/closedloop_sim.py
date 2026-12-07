@@ -15,6 +15,7 @@ d=0.15 s / tau=0.10 s is the actuator response fitted by actuator_lag.py (RMS 0.
       "mpc.<CONST>": value (a long_mpc.py LEAD_MODEL_* constant)
       "RADAR_DELAY": seconds (radard's vEgo alignment; default the log's CarParams.radarDelay)
       "rdd.<CONST>": value (a radard.py module constant)
+      "rlh.<CONST>": value (a radar_lead_hold.py module constant, e.g. CURVE_HOLD_ENABLED)
       "cf.<CONST>": value (a carrot_functions.py STOP_* constant)
       "mc.<CONST>": value (a map_cruise.py module constant)
       "sle.<CONST>": value (a stopped_lead_early.py module constant)
@@ -160,6 +161,9 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
     import openpilot.selfdrive.controls.lib.carrot_t_follow as _ctf
     if not hasattr(_ctf, '_defaults'): _ctf._defaults = {kk: getattr(_ctf, kk) for kk in dir(_ctf) if kk.isupper()}
     for k, v in _ctf._defaults.items(): setattr(_ctf, k, v)
+    import openpilot.selfdrive.controls.lib.radar_lead_hold as _rlh
+    if not hasattr(_rlh, '_defaults'): _rlh._defaults = {kk: getattr(_rlh, kk) for kk in dir(_rlh) if kk.isupper()}
+    for k, v in _rlh._defaults.items(): setattr(_rlh, k, v)
     for k, v in (ovr or {}).items():
         if k.startswith('ctf.'): setattr(_ctf, k[4:], tuple(v) if isinstance(v, list) else v)
         if k.startswith('rl.'): setattr(_rl, k[3:], v)
@@ -179,6 +183,7 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
         if k.startswith('tlg.'): setattr(_tlg, k[4:], v)
         if k.startswith('tah.'): setattr(_tah, k[4:], tuple(v) if isinstance(v, list) else v)
         if k.startswith('lah.'): setattr(_lah, k[4:], tuple(v) if isinstance(v, list) else v)
+        if k.startswith('rlh.'): setattr(_rlh, k[4:], v)   # radar_lead_hold.py, read when radard is built
         if k.startswith('rdd.'):
             import openpilot.selfdrive.controls.radard as _rdd
             if not hasattr(_rdd, '_defaults'): _rdd._defaults = {kk: getattr(_rdd, kk) for kk in dir(_rdd) if kk.isupper()}
@@ -195,7 +200,10 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
         if ovr:   # radard reads its own Params; let variants override them too
             _rg = rd.params.get
             rd.params.get = lambda key, *a, _g=_rg, **k: ovr[key] if key in ovr else _g(key, *a, **k)
-            rd.refresh_tuning()
+        # Always: radard re-reads its params only while disengaged, so a window that is engaged from
+        # the start would otherwise run on constructor defaults -- and only the variants that happened
+        # to carry an override would get the drive's logged tuning (LeadAccelSlope, hold distance, ...).
+        rd.refresh_tuning()
     if rd is not None and os.environ.get('SIMCUTDBG'):   # how often, and when, the cut-in detector names a track
         _cu = rd.cut_in.update; rd._cut_log = []
         def _cut_dbg(tracks, t, *a, _u=_cu, **k):
@@ -240,6 +248,11 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
             sm.updated = dict.fromkeys(sm.data, True)
             rd.update(sm, sm.data['radarTracks']); rd_state = rd.radar_state
             sm.data['carState'] = keep
+            if os.environ.get('SIMHOLDDBG') and t0 is not None:   # the lead hold's state, per model frame
+                hh = rd.lead_hold; L1 = rd_state.leadOne; tk = rd.tracks.get(hh.track_id)
+                print(f"HOLD {t - t0:6.2f} curve={int(hh.curve)} id={hh.track_id} fr={hh.frames} miss={hh.misses} "
+                      f"lead={'R' if L1.radar else 'V'}{L1.dRel:5.1f} p={L1.modelProb:.2f} pres={int(L1.present)} aK={L1.aLeadK:+.3f} "
+                      f"trk={'-' if tk is None else f'{tk.dRel:.1f}/dPath{tk.dPath:+.2f}/sel{tk.selected_count}'}")
         if w != 'modelV2' or len(sm.data) < len(NEEDED) or t0 is None: continue
         rt = t - t0
         if rt < T0 - WARMUP or rt > T1: continue

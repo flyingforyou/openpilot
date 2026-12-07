@@ -16,7 +16,7 @@ from openpilot.selfdrive.controls.lib.cut_in import DEFAULT_HALF_WIDTH, VEHICLE_
 from openpilot.selfdrive.controls.lib.lane_change_guards import target_lane_lead
 from openpilot.selfdrive.controls.lib import stopped_ahead
 from openpilot.selfdrive.controls.lib.lead_ahead import LeadAhead
-from openpilot.selfdrive.controls.lib.radar_lead_hold import RADAR_LEAD_HOLD_DEFAULT_MS, LeadSpeedSlope, RadarLeadHold, radar_lead_accel
+from openpilot.selfdrive.controls.lib.radar_lead_hold import RADAR_LEAD_HOLD_DEFAULT_MS, LeadSpeedSlope, RadarLeadHold, path_curvature, radar_lead_accel
 
 
 # Default lead acceleration decay set to 50% at 1s
@@ -687,6 +687,8 @@ class RadarD:
     else:
       model_v_ego = self.v_ego
     leads_v3 = sm['modelV2'].leadsV3
+    # How much we, or the road the model sees ahead, are bending: the hold's curve mode keys off it.
+    self.lead_hold.set_bend(max(abs(yaw_rate) / max(self.v_ego, 5.0), path_curvature(path_x, path_y)))
     if len(leads_v3) > 1:
       lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego,
                           low_speed_override=True, hold=self.lead_hold,

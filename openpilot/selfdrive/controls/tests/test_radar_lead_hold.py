@@ -117,3 +117,94 @@ def test_a_gap_in_measurements_starts_over():
 
 def test_clipped_like_the_radar_value():
   assert _feed(LeadSpeedSlope(), -40.0, 6) == -10.0
+
+
+def _curve_hold(enabled=True, curvature=1 / 150.0, **kw):
+  h = _hold(**kw)
+  h.curve_enabled = enabled
+  h.set_bend(curvature)
+  return h
+
+
+def _moving(d_rel=40.0, d_path=0.0, v_lead=15.0, **kw):
+  t = _track(d_rel=d_rel, d_path=d_path, **kw)
+  t.vLead = v_lead
+  return t
+
+
+class TestCurveHold:
+  """On a ramp bend the model's path overshoots the road and the car ahead falls off it (00002e6
+  seg 16). Curve mode only widens persistence of a car vision already confirmed."""
+
+  def test_off_by_default(self):
+    import openpilot.selfdrive.controls.lib.radar_lead_hold as rlh
+    assert rlh.CURVE_HOLD_ENABLED is False
+    h = _hold(); h.set_bend(1 / 100.0)
+    assert not h.curve
+    assert h.candidate({1: _moving(d_path=RADAR_LEAD_HOLD_MAX_DPATH + 0.5)}) is None
+
+  def test_wider_gate_on_a_bend(self):
+    from openpilot.selfdrive.controls.lib.radar_lead_hold import CURVE_HOLD_MAX_DPATH
+    h = _curve_hold()
+    assert h.candidate({1: _moving(d_path=RADAR_LEAD_HOLD_MAX_DPATH + 0.5)}) is not None
+    assert _curve_hold().candidate({1: _moving(d_path=CURVE_HOLD_MAX_DPATH + 0.1)}) is None
+
+  def test_straight_road_keeps_the_narrow_gate(self):
+    h = _curve_hold(curvature=1 / 2000.0)
+    assert not h.curve
+    assert h.candidate({1: _moving(d_path=RADAR_LEAD_HOLD_MAX_DPATH + 0.5)}) is None
+
+  def test_stationary_objects_get_no_curve_treatment(self):
+    # a roadside return that briefly won the vision match on a tight bend (02fd seg 13)
+    h = _curve_hold()
+    assert h.candidate({1: _moving(d_path=RADAR_LEAD_HOLD_MAX_DPATH + 0.5, v_lead=0.0)}) is None
+    h = _curve_hold(); h.frames = h.max_frames
+    assert h.candidate({1: _moving(v_lead=0.0)}) is None      # nor the longer budget
+
+  def test_longer_budget_on_a_bend(self):
+    h = _curve_hold(); h.frames = h.max_frames
+    assert h.candidate({1: _moving()}) is not None
+    h = _curve_hold(); h.frames = 10_000
+    assert h.candidate({1: _moving()}) is None
+
+  def test_gate_flicker_is_bridged_then_released(self):
+    from openpilot.common.realtime import DT_MDL
+    from openpilot.selfdrive.controls.lib.radar_lead_hold import CURVE_HOLD_GRACE_S, CURVE_HOLD_MAX_DPATH
+    h = _curve_hold()
+    off = {1: _moving(d_path=CURVE_HOLD_MAX_DPATH + 0.5)}
+    grace = int(CURVE_HOLD_GRACE_S / DT_MDL)
+    for _ in range(grace):
+      h.set_bend(1 / 150.0)
+      assert h.candidate(off) is None
+      h.observe({'present': False})
+      assert h.track_id == 1               # still remembered through the flicker
+    h.set_bend(1 / 150.0); h.candidate(off); h.observe({'present': False})
+    assert h.track_id == -1                # and let go once the grace runs out
+
+  def test_never_picks_a_new_lead(self):
+    h = _curve_hold(track_id=-1)
+    assert h.candidate({1: _moving()}) is None
+
+  def test_latch_outlasts_the_bend_briefly(self):
+    from openpilot.common.realtime import DT_MDL
+    from openpilot.selfdrive.controls.lib.radar_lead_hold import CURVE_HOLD_LATCH_S
+    h = _curve_hold()
+    for _ in range(int(CURVE_HOLD_LATCH_S / DT_MDL) - 1):
+      h.set_bend(0.0)
+    assert h.curve
+    h.set_bend(0.0)
+    assert not h.curve
+
+
+class TestPathCurvature:
+  def test_straight_is_zero(self):
+    from openpilot.selfdrive.controls.lib.radar_lead_hold import path_curvature
+    assert path_curvature([0, 20, 40, 60], [0, 0, 0, 0]) == 0.0
+
+  def test_circle(self):
+    import math
+    from openpilot.selfdrive.controls.lib.radar_lead_hold import path_curvature
+    r = 150.0
+    xs = [r * math.sin(a) for a in (0.1, 0.2, 0.3, 0.4)]
+    ys = [r * (1 - math.cos(a)) for a in (0.1, 0.2, 0.3, 0.4)]
+    assert abs(path_curvature(xs, ys) - 1 / r) < 1e-6
