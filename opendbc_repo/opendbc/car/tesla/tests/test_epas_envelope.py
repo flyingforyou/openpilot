@@ -1,0 +1,99 @@
+"""The angle cap under the HW1 EPAS's HIGH_ANGLE_REQ rejection (epas_envelope.py)."""
+import numpy as np
+import pytest
+
+from opendbc.car import gen_empty_fingerprint
+from opendbc.car.lateral import apply_steer_angle_limits_vm
+from opendbc.car.tesla import epas_envelope
+from opendbc.car.tesla.carcontroller import CarController
+from opendbc.car.tesla.interface import CarInterface
+from opendbc.car.tesla.values import CAR, DBC, CarControllerParams
+from opendbc.car.vehicle_model import VehicleModel
+
+KPH = 1 / 3.6
+
+# Every HIGH_ANGLE_REQ exit while engaged at >= 40 km/h: (km/h, |command| at the exit, deg)
+REJECTED = [(43.9, 84.8), (44.2, 90.1), (53.7, 72.9), (54.0, 68.7), (54.0, 63.6), (54.5, 64.5), (62.7, 49.7)]
+# The most the EPAS held with the command accepted, by 4 km/h band: (band's low edge km/h, p99.99 deg).
+# The low edge because the band is pooled: 78.6 in 44-48 cannot sit at 48, where the rejections at 44
+# and 54 km/h interpolate to ~72. Over every engaged frame the cap binds on 0.0011% (56 frames, 2.75 s),
+# nearly all of them the rejections themselves.
+HELD = [(44.0, 78.6), (48.0, 54.6), (52.0, 54.8), (56.0, 46.6), (60.0, 43.6), (64.0, 40.0), (68.0, 31.4),
+        (72.0, 34.8), (76.0, 35.9)]
+
+# 12/07 (0308 seg 7): the interchange loop. (s from the dropout, vEgoRaw, actuators.steeringAngleDeg)
+# straight off the log; at 0.0 the EPAS rejected -49.7 deg at 62.7 km/h and let go.
+LOOP_0308 = [(-2.8, 19.14, -25.6), (-2.6, 18.95, -28.1), (-2.4, 18.72, -30.0), (-2.2, 18.56, -31.0),
+             (-2.0, 18.42, -31.9), (-1.8, 18.28, -32.5), (-1.6, 18.20, -32.1), (-1.4, 18.12, -32.2),
+             (-1.2, 18.09, -32.9), (-1.0, 18.06, -34.3), (-0.8, 17.98, -36.3), (-0.6, 17.94, -39.7),
+             (-0.4, 17.81, -43.4), (-0.2, 17.66, -46.9), (0.0, 17.42, -49.7)]
+
+
+@pytest.mark.parametrize("kph, deg", REJECTED)
+def test_under_every_rejection(kph, deg):
+  assert epas_envelope.max_angle(kph * KPH) < 0.97 * deg
+
+
+@pytest.mark.parametrize("kph, deg", HELD)
+def test_never_binds_on_what_the_epas_held(kph, deg):
+  assert epas_envelope.max_angle(kph * KPH) >= deg
+
+
+def test_no_cap_at_town_speed():
+  """Below 36 km/h rejections and accepted turns overlap; a cap there would only cut real turns."""
+  assert epas_envelope.max_angle(30 * KPH) >= 360.0
+  assert epas_envelope.max_angle(0.0) >= 360.0
+
+
+def test_monotonic_in_speed():
+  caps = [epas_envelope.max_angle(v * KPH) for v in range(0, 160, 2)]
+  assert all(b <= a for a, b in zip(caps, caps[1:]))
+
+
+def test_symmetric_and_passes_small_angles():
+  v = 63 * KPH
+  assert epas_envelope.clip_angle(-80.0, v) == -epas_envelope.clip_angle(80.0, v)
+  assert epas_envelope.clip_angle(12.3, v) == 12.3
+
+
+def _replay_loop(cap: bool):
+  """The carcontroller's order: cap the target, then the jerk/rate limits, at 50 Hz."""
+  CP = CarInterface.get_params(CAR.TESLA_MODEL_X_HW1, gen_empty_fingerprint(), [], False, False, False)
+  VM = VehicleModel(CP)
+  ts = np.array([r[0] for r in LOOP_0308])
+  last, out = LOOP_0308[0][2], []
+  for t in np.arange(ts[0], ts[-1] + 1e-6, 0.02):
+    v = float(np.interp(t, ts, [r[1] for r in LOOP_0308]))
+    target = float(np.interp(t, ts, [r[2] for r in LOOP_0308]))
+    if cap:
+      target = epas_envelope.clip_angle(target, v)
+    last = apply_steer_angle_limits_vm(target, last, v, last, True, CarControllerParams, VM)
+    out.append((v, last))
+  return out
+
+
+def test_loop_0308_the_command_that_dropped_the_wheel_is_never_sent():
+  sent = _replay_loop(cap=True)
+  # what the EPAS rejected at 62.7 km/h -- the cap holds the command at or under 47 deg there
+  assert max(abs(a) for _, a in sent) < 47.5
+  assert all(abs(a) <= epas_envelope.max_angle(v) + 1e-6 for v, a in sent)
+
+
+def test_loop_0308_without_the_cap_reaches_the_rejection():
+  """Proves the replay is the event: uncapped, the same inputs reach the angle that was rejected."""
+  assert max(abs(a) for _, a in _replay_loop(cap=False)) > 49.0
+
+
+def test_loop_0308_the_cap_changes_nothing_before_the_last_half_second():
+  capped, free = _replay_loop(cap=True), _replay_loop(cap=False)
+  n_early = int(2.2 / 0.02)   # -2.8 .. -0.6 s
+  assert capped[:n_early] == free[:n_early]
+
+
+def test_wired_into_the_hw1_controller():
+  """carcontroller.update has to call it for the HW1 cars, ahead of the rate limiter."""
+  import inspect
+  src = inspect.getsource(CarController.update)
+  assert src.index("epas_envelope.clip_angle(target_angle") < src.index("apply_steer_angle_limits_vm(target_angle")
+  assert "epas_envelope.clip_angle(angle_cmd" in src
+  assert DBC[CAR.TESLA_MODEL_X_HW1]

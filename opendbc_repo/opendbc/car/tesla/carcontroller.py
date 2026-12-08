@@ -3,6 +3,7 @@ from opendbc.can import CANPacker
 from opendbc.car import DT_CTRL, Bus, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.lateral import apply_steer_angle_limits_vm
+from opendbc.car.tesla import epas_envelope
 from opendbc.car.interfaces import CarControllerBase
 from opendbc.car.tesla.teslacan import TeslaCAN
 from opendbc.car.tesla.teslacan_legacy import TeslaCANRaven
@@ -323,13 +324,23 @@ class CarController(CarControllerBase):
 
     if self.frame % 2 == 0:
       # Angular rate limit based on speed
-      self.apply_angle_last = apply_steer_angle_limits_vm(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
+      # The HW1 EPAS lets go of the wheel on an angle it judges too large for the speed (see
+      # epas_envelope.py). Capping the target ahead of the rate limiter keeps every step inside the
+      # panda's rate limits, and the capped output is what controlsd compares for steerSaturated.
+      target_angle = actuators.steeringAngleDeg
+      hw1_epas = self.CP.carFingerprint in (CAR.TESLA_MODEL_S_HW1, CAR.TESLA_MODEL_X_HW1)   # where it was measured
+      if hw1_epas:
+        target_angle = epas_envelope.clip_angle(target_angle, CS.out.vEgoRaw)
+      self.apply_angle_last = apply_steer_angle_limits_vm(target_angle, self.apply_angle_last, CS.out.vEgoRaw, CS.out.steeringAngleDeg,
                                                           lat_active, CarControllerParams, self.VM)
       angle_cmd = self.apply_angle_last
       if self.coop_steering:
         # shifts the target by the driver's torque instead of dropping lateral, and resumes from
         # the measured angle with a ramped rate limit
         angle_cmd = self.coop_steer.update(self.apply_angle_last, lat_active, CS, self.VM).steeringAngleDeg
+        if hw1_epas:
+          # the driver's shift is clipped too: past the envelope it would drop the wheel just the same
+          angle_cmd = epas_envelope.clip_angle(angle_cmd, CS.out.vEgoRaw)
 
       if self.CP.carFingerprint in LEGACY_CARS:
         can_sends.append(self.tesla_can.create_steering_control(self._next_steer_counter(CS), angle_cmd, lat_active))
