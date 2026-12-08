@@ -19,22 +19,26 @@ km/h: command / actual angle at the exit, against the largest actual angle the E
     53.7: 72.9 / 61.7  (held 51.9)       62.7: 49.7 / 45.4  (held 42.1)
 
 By the command the two overlap (89 deg was accepted at 43-44 km/h -- with the driver holding the
-wheel back at 70); by the actual angle every rejection sits above everything held. So the table is
-fitted to the held actual angles: it never cuts below any of the 470k accepted-and-held frames over
-15 deg, and it sits under every rejected command. Where it trims a held command (361 frames, at most
-9.2 deg) the wheel was lagging the command or the driver was holding it back.
+wheel back at 70); by the actual angle every rejection sits above everything held nearby.
 
-Below 36 km/h it does not apply: the EPAS held 118 deg at 36 km/h and 198 at 29, with rejections
-mixed in, and a wheel let go at town speed is the lesser problem. 39-46 km/h is where the two sides
-are closest (80 held at 45.5, 75.9 rejected at 43.9): there the table follows what was held. Above
-63 km/h no rejection has been seen; the table follows the held maximum with a margin, so it never
-binds on anything this car has driven. Speeds outside the table hold the end value.
+Not letting go comes first. The table sits ~7% under the lowest rejected *actual* angle at each speed
+(itself under every rejected command), interpolated between them, so a command at the cap leaves the
+wheel short of where the EPAS has ever dropped it. That trims turns the EPAS would have taken: 0.44%
+of the accepted-and-held frames over 15 deg, by up to 28 deg at town speed; over every engaged frame
+the cap binds for 25.6 s in 31 segments. Each of those is a car that turns a little less with a
+steerSaturated alert, instead of one whose wheel unwinds mid-bend.
+
+Also below the rejection at 29-31 km/h (cmd 150-182, actual 156-198 with the driver turning; 28.6 km/h
+had the driver past the command, which no command cap can stop). Under 26 km/h nothing was rejected
+and it does not apply. Above 63 km/h no rejection has been seen; the table follows what was held
+there (36 deg at 76 km/h) rather than guess. It also covers the two latched TMP_FAULT turns
+(108-109 deg at 40 km/h). Speeds outside the table hold the end value.
 """
 import numpy as np
 
 # km/h -> deg
-ENVELOPE_KPH = (36.0, 38.0, 39.0, 41.0, 42.0, 43.0, 44.0, 46.0, 47.0, 54.0, 63.0, 70.0, 78.0)
-ENVELOPE_DEG = (360.0, 120.0, 104.0, 96.0, 93.0, 84.0, 80.0, 80.0, 74.0, 60.0, 46.0, 40.0, 38.0)
+ENVELOPE_KPH = (26.0, 28.0, 31.0, 36.0, 40.0, 44.0, 54.0, 63.0, 70.0, 78.0)
+ENVELOPE_DEG = (360.0, 150.0, 145.0, 116.0, 93.0, 70.0, 50.0, 42.0, 38.0, 37.0)
 ENVELOPE_ENABLED = True
 
 

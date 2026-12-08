@@ -12,8 +12,9 @@ from opendbc.car.vehicle_model import VehicleModel
 
 KPH = 1 / 3.6
 
-# Every HIGH_ANGLE_REQ exit while engaged at >= 40 km/h: (km/h, |command|, |actual| at the exit, deg)
-REJECTED = [(43.9, 84.8, 75.9), (44.2, 90.1, 86.8), (53.7, 72.9, 61.7), (54.0, 68.7, 54.4), (54.0, 63.6, 58.2),
+# Every HIGH_ANGLE_REQ exit while engaged: (km/h, |command|, |actual| at the exit, deg)
+REJECTED = [(28.6, 150.0, 197.9), (29.3, 170.6, 169.6), (30.0, 164.7, 167.1), (30.9, 181.8, 157.5), (31.3, 174.2, 156.3),
+            (43.9, 84.8, 75.9), (44.2, 90.1, 86.8), (53.7, 72.9, 61.7), (54.0, 68.7, 54.4), (54.0, 63.6, 58.2),
             (54.5, 64.5, 58.9), (62.7, 49.7, 45.4)]
 # The largest actual angle the EPAS held, per 1 km/h, with a command it accepted and kept active for
 # >= 1 s after: (km/h, |actual| deg). Not the command: the command alone overlaps the rejections.
@@ -37,21 +38,32 @@ def test_under_every_rejected_command(kph, cmd, actual):
   assert epas_envelope.max_angle(kph * KPH) < cmd
 
 
-@pytest.mark.parametrize("kph, deg", HELD)
-def test_never_cuts_an_angle_the_epas_held(kph, deg):
+@pytest.mark.parametrize("kph, cmd, actual", [r for r in REJECTED if r[0] > 30.5])
+def test_short_of_every_rejected_wheel_angle(kph, cmd, actual):
+  """Not letting go comes first: the wheel at the cap stays short of anywhere it was dropped.
+  (At 28.6-30.0 km/h the driver had the wheel at or past the command; there only the command is cut.)"""
+  assert epas_envelope.max_angle(kph * KPH) <= 0.93 * actual + 0.05
+
+
+@pytest.mark.parametrize("kph, deg", [h for h in HELD if h[0] >= 66.0])
+def test_where_nothing_was_rejected_it_does_not_cut_what_was_held(kph, deg):
   assert epas_envelope.max_angle(kph * KPH) >= deg
+
+
+def test_the_latched_tmp_fault_turns_are_capped_too():
+  # 0x1f1 seg 8 and 0x237 seg 18: 108.5 and 109.4 deg at 40.7 / 40.2 km/h latched EAC_ERROR_TMP_FAULT
+  assert epas_envelope.max_angle(40.2 * KPH) < 100.0
 
 
 def test_every_rejection_was_past_what_was_held_nearby():
   """Why the table is fitted to the actual angle: by it, the two sides never overlap."""
-  for kph, _, actual in REJECTED:
+  for kph, _, actual in [r for r in REJECTED if r[0] > 36.0]:   # HELD starts at 36 km/h
     nearby = [deg for v, deg in HELD if abs(v - kph) <= 0.75]
     assert nearby and actual > max(nearby)
 
 
-def test_no_cap_at_town_speed():
-  """Below 36 km/h rejections and accepted turns overlap; a cap there would only cut real turns."""
-  assert epas_envelope.max_angle(30 * KPH) >= 360.0
+def test_no_cap_below_where_anything_was_rejected():
+  assert epas_envelope.max_angle(25 * KPH) >= 360.0
   assert epas_envelope.max_angle(0.0) >= 360.0
 
 
