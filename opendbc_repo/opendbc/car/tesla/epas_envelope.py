@@ -9,25 +9,32 @@ steerSaturated, and the driver takes over from a car that is still turning.
 
 The limit is not lateral acceleration. The planner's 4.0 m/s^2 cap is legal on a banked road up to
 4.0 + g*roll (4.65 there), and the EPAS knows nothing of roll; and at lower speed it rejects at a
-smaller lateral acceleration than at higher speed. It behaves like an angle-by-speed table. Every
-HIGH_ANGLE_REQ exit while engaged in the logs (7214 segments, both cars), command at the exit:
+smaller lateral acceleration than at higher speed. It behaves like a table of the wheel's *actual*
+angle by speed. Every HIGH_ANGLE_REQ exit while engaged (7214 segments; all from this car), as
+km/h: command / actual angle at the exit, against the largest actual angle the EPAS held within
+0.75 km/h with a command it accepted and kept for at least 1 s afterwards:
 
-    44 km/h  84.8, 90.1      54 km/h  63.6, 64.5 (and 70.3 -> err 8)      63 km/h  49.7
+    43.9: 84.8 / 75.9  (held 73.2)       54.0: 63.6 / 58.2, 68.7 / 54.4  (held 51.9)
+    44.2: 90.1 / 86.8  (held 73.2)       54.5: 64.5 / 58.9  (held 51.6)
+    53.7: 72.9 / 61.7  (held 51.9)       62.7: 49.7 / 45.4  (held 42.1)
 
-and the most it ever held with the command accepted, engaged, by speed (p99.99 / max):
-44-48 km/h 78.6 / 88.8, 52-56 54.8 / 65.8, 60-64 43.6 / 44.7, 68-72 31.4 / 38.9, 76-80 35.9 / 37.3.
+By the command the two overlap (89 deg was accepted at 43-44 km/h -- with the driver holding the
+wheel back at 70); by the actual angle every rejection sits above everything held. So the table is
+fitted to the held actual angles: it never cuts below any of the 470k accepted-and-held frames over
+15 deg, and it sits under every rejected command. Where it trims a held command (361 frames, at most
+9.2 deg) the wheel was lagging the command or the driver was holding it back.
 
-The cap sits ~6% under the lowest rejection at each speed it was seen at. Below 36 km/h it does not
-apply: rejections there (150-182 deg at 29-31 km/h) overlap the turns the EPAS took (p99.9 154, max
-198 at 28-32 km/h), so no single angle separates them, and a wheel let go at town speed is the lesser
-problem. Above 63 km/h no rejection has been seen; the cap follows the held maximum there so it never
+Below 36 km/h it does not apply: the EPAS held 118 deg at 36 km/h and 198 at 29, with rejections
+mixed in, and a wheel let go at town speed is the lesser problem. 39-46 km/h is where the two sides
+are closest (80 held at 45.5, 75.9 rejected at 43.9): there the table follows what was held. Above
+63 km/h no rejection has been seen; the table follows the held maximum with a margin, so it never
 binds on anything this car has driven. Speeds outside the table hold the end value.
 """
 import numpy as np
 
 # km/h -> deg
-ENVELOPE_KPH = (36.0, 40.0, 44.0, 54.0, 63.0, 70.0, 78.0)
-ENVELOPE_DEG = (360.0, 100.0, 80.0, 60.0, 46.0, 40.0, 38.0)
+ENVELOPE_KPH = (36.0, 38.0, 39.0, 41.0, 42.0, 43.0, 44.0, 46.0, 47.0, 54.0, 63.0, 70.0, 78.0)
+ENVELOPE_DEG = (360.0, 120.0, 104.0, 96.0, 93.0, 84.0, 80.0, 80.0, 74.0, 60.0, 46.0, 40.0, 38.0)
 ENVELOPE_ENABLED = True
 
 

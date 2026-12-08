@@ -12,14 +12,17 @@ from opendbc.car.vehicle_model import VehicleModel
 
 KPH = 1 / 3.6
 
-# Every HIGH_ANGLE_REQ exit while engaged at >= 40 km/h: (km/h, |command| at the exit, deg)
-REJECTED = [(43.9, 84.8), (44.2, 90.1), (53.7, 72.9), (54.0, 68.7), (54.0, 63.6), (54.5, 64.5), (62.7, 49.7)]
-# The most the EPAS held with the command accepted, by 4 km/h band: (band's low edge km/h, p99.99 deg).
-# The low edge because the band is pooled: 78.6 in 44-48 cannot sit at 48, where the rejections at 44
-# and 54 km/h interpolate to ~72. Over every engaged frame the cap binds on 0.0011% (56 frames, 2.75 s),
-# nearly all of them the rejections themselves.
-HELD = [(44.0, 78.6), (48.0, 54.6), (52.0, 54.8), (56.0, 46.6), (60.0, 43.6), (64.0, 40.0), (68.0, 31.4),
-        (72.0, 34.8), (76.0, 35.9)]
+# Every HIGH_ANGLE_REQ exit while engaged at >= 40 km/h: (km/h, |command|, |actual| at the exit, deg)
+REJECTED = [(43.9, 84.8, 75.9), (44.2, 90.1, 86.8), (53.7, 72.9, 61.7), (54.0, 68.7, 54.4), (54.0, 63.6, 58.2),
+            (54.5, 64.5, 58.9), (62.7, 49.7, 45.4)]
+# The largest actual angle the EPAS held, per 1 km/h, with a command it accepted and kept active for
+# >= 1 s after: (km/h, |actual| deg). Not the command: the command alone overlaps the rejections.
+HELD = [(36.4, 118.3), (37.2, 115.2), (38.2, 114.7), (39.6, 100.8), (40.3, 88.8), (41.9, 92.6), (42.5, 76.9),
+        (44.0, 73.2), (44.4, 73.2), (45.5, 80.0), (46.0, 67.2), (47.0, 61.8), (48.2, 56.2), (49.0, 51.6),
+        (50.1, 50.7), (51.0, 44.9), (52.3, 40.8), (53.7, 51.9), (55.0, 48.2), (55.3, 48.3), (56.5, 38.3),
+        (58.0, 46.7), (58.6, 47.5), (59.0, 46.9), (60.1, 44.2), (61.1, 43.4), (63.0, 42.1), (63.8, 42.5),
+        (64.1, 42.3), (65.2, 38.9), (66.1, 37.8), (67.2, 36.0), (68.0, 33.2), (70.1, 31.4), (71.1, 28.8),
+        (73.0, 34.8), (74.1, 27.5), (76.0, 36.0), (77.9, 27.2), (78.4, 34.3), (79.1, 32.3), (80.7, 27.2)]
 
 # 12/07 (0308 seg 7): the interchange loop. (s from the dropout, vEgoRaw, actuators.steeringAngleDeg)
 # straight off the log; at 0.0 the EPAS rejected -49.7 deg at 62.7 km/h and let go.
@@ -29,14 +32,21 @@ LOOP_0308 = [(-2.8, 19.14, -25.6), (-2.6, 18.95, -28.1), (-2.4, 18.72, -30.0), (
              (-0.4, 17.81, -43.4), (-0.2, 17.66, -46.9), (0.0, 17.42, -49.7)]
 
 
-@pytest.mark.parametrize("kph, deg", REJECTED)
-def test_under_every_rejection(kph, deg):
-  assert epas_envelope.max_angle(kph * KPH) < 0.97 * deg
+@pytest.mark.parametrize("kph, cmd, actual", REJECTED)
+def test_under_every_rejected_command(kph, cmd, actual):
+  assert epas_envelope.max_angle(kph * KPH) < cmd
 
 
 @pytest.mark.parametrize("kph, deg", HELD)
-def test_never_binds_on_what_the_epas_held(kph, deg):
+def test_never_cuts_an_angle_the_epas_held(kph, deg):
   assert epas_envelope.max_angle(kph * KPH) >= deg
+
+
+def test_every_rejection_was_past_what_was_held_nearby():
+  """Why the table is fitted to the actual angle: by it, the two sides never overlap."""
+  for kph, _, actual in REJECTED:
+    nearby = [deg for v, deg in HELD if abs(v - kph) <= 0.75]
+    assert nearby and actual > max(nearby)
 
 
 def test_no_cap_at_town_speed():
