@@ -1,7 +1,9 @@
 """The curve cap reads two sources split by distance. These pin the split.
 
 The model owns everything inside MAP_CURVE_NEAR and the map everything past it, out to the same
-4s horizon the model is read over. Whichever is tighter wins, so the map can slow the car and
+4s horizon the model is read over -- except the road-ahead cubic (0x2C8), which is read from
+MAP_CURVE_NEAR_2C8 because on 12/07 it saw an interchange loop tighten seconds before the model did
+(TestInterchangeLoop0308). Whichever is tighter wins, so the map can slow the car and
 never speed it up -- that direction is the whole safety argument for letting a map source touch
 a speed cap at all, and it is what most of this file checks.
 """
@@ -11,6 +13,7 @@ from openpilot.common.constants import CV
 from openpilot.selfdrive.controls.lib.map_cruise import (
   CURVE_LOOKAHEAD_T,
   MAP_CURVE_NEAR,
+  MAP_CURVE_NEAR_2C8,
   MapCruiseController,
 )
 
@@ -50,10 +53,19 @@ class TestWindow:
   def test_reads_a_constant_bend(self):
     assert controller()._map_curvature(const_curvature(0.004), FAST) == pytest.approx(0.004)
 
-  def test_town_speed_asks_nothing_of_the_map(self):
-    """At 25mph the 4s horizon is 45m, inside the model's own territory."""
+  def test_town_speed_asks_nothing_of_the_csa_cubic(self):
+    """At 25mph the 4s horizon is 45m: inside MAP_CURVE_NEAR, so the long-reach CSA cubic is silent."""
     assert TOWN * CURVE_LOOKAHEAD_T < MAP_CURVE_NEAR
-    assert controller()._map_curvature(const_curvature(0.02), TOWN) == 0.0
+    assert controller()._map_curvature(Nav(csa_c2=0.01, csa_rng=252.0), TOWN) == 0.0
+
+  def test_town_speed_reads_the_road_ahead_cubic_past_its_near_edge(self):
+    assert TOWN * CURVE_LOOKAHEAD_T > MAP_CURVE_NEAR_2C8
+    assert controller()._map_curvature(const_curvature(0.02), TOWN) == pytest.approx(0.02)
+
+  def test_crawling_asks_nothing_of_the_map(self):
+    """Under ~11mph the 4s horizon is inside MAP_CURVE_NEAR_2C8 too; the bend at the bumper is the model's."""
+    crawl = 0.9 * MAP_CURVE_NEAR_2C8 / CURVE_LOOKAHEAD_T
+    assert controller()._map_curvature(const_curvature(0.02), crawl) == 0.0
 
   def test_horizon_moves_with_speed(self):
     """A bend that tightens with distance is seen further into by a faster car."""
@@ -73,7 +85,7 @@ class TestWindow:
     """Curvature is linear in x, so a cubic that straightens with distance peaks at the near
     edge and one that tightens peaks at the far edge. Both have to be caught."""
     straightening = Nav(c2=0.005, c3=-1e-7)   # 0.010 at the bumper, easing off with distance
-    near = abs(2 * 0.005 + 6 * -1e-7 * MAP_CURVE_NEAR)
+    near = abs(2 * 0.005 + 6 * -1e-7 * MAP_CURVE_NEAR_2C8)
     far = abs(2 * 0.005 + 6 * -1e-7 * (FAST * CURVE_LOOKAHEAD_T))
     assert near > far      # this cubic really does peak at the near edge of the window
     assert controller()._map_curvature(straightening, FAST) == pytest.approx(near)
@@ -292,3 +304,73 @@ class TestCsaSource:
   def test_turning_the_map_curve_off_drops_csa_too(self):
     nav = Nav(health=0, csa_c2=0.002, csa_rng=200.0)
     assert controller(use_map_curve=False)._map_curvature(nav, FAST) == 0.0
+
+
+# 12/07 (0308 seg 7): an interchange loop (rampType 4) entered at 72 km/h. Every 0.5 s from 8.8 s before
+# the EPAS dropped out (HIGH_ANGLE_REQ at 63 km/h, -49.7 deg, 4.5 m/s^2) to just before it:
+# (t from the dropout, vEgo, model curvature as the planner reads it, curvC2, curvC3, curvRange,
+#  curvHealth, csaCurvC2, csaCurvC3, csaCurvRange), straight off carState.navMap.
+LOOP_0308 = [
+  (-8.8, 22.12, 0.0021, -1.8975e-03, 2.2050e-05, 52, 3, -2.9250e-03, 0.0, 174),
+  (-8.3, 22.44, 0.0006, -9.0000e-04, 1.6200e-05, 52, 3, -3.2140e-03, 0.0, 152),
+  (-7.8, 22.69, 0.0006, 6.7500e-05, 6.1800e-06, 52, 3, -3.5320e-03, 0.0, 142),
+  (-7.3, 22.89, 0.0003, 6.6000e-04, -2.5800e-06, 52, 3, -3.8730e-03, 0.0, 122),
+  (-6.8, 22.94, 0.0002, 7.5750e-04, -7.4400e-06, 52, 3, -4.2010e-03, 0.0, 112),
+  (-6.3, 22.74, 0.0019, 7.5000e-04, -1.2150e-05, 52, 3, -4.4930e-03, 0.0, 92),
+  (-5.8, 22.41, 0.0042, 4.8000e-04, -1.5360e-05, 52, 3, -4.8410e-03, 0.0, 82),
+  (-5.3, 21.92, 0.0051, 7.5000e-06, -1.7700e-05, 52, 3, -5.0450e-03, 0.0, 74),
+  (-4.8, 21.36, 0.0072, -2.6250e-04, -2.5830e-05, 52, 3, -5.5480e-03, 0.0, 64),
+  (-4.3, 20.80, 0.0082, -5.4000e-04, -3.5280e-05, 48, 3, -5.3210e-03, 0.0, 66),
+  (-3.8, 20.15, 0.0117, -1.1700e-03, -4.5870e-05, 48, 3, -4.7450e-03, 0.0, 68),
+  (-3.3, 19.64, 0.0126, -2.2800e-03, -5.2380e-05, 48, 3, -3.8310e-03, 0.0, 68),
+  (-2.8, 19.08, 0.0110, -3.4875e-03, -5.4990e-05, 48, 3, -3.3460e-03, 0.0, 58),
+  (-2.3, 18.58, 0.0101, -4.7325e-03, -4.7730e-05, 48, 3, -2.4900e-03, 0.0, 60),
+  (-1.8, 18.24, 0.0096, -5.8650e-03, -4.1040e-05, 32, 3, -1.4210e-03, 0.0, 60),
+  (-1.3, 18.10, 0.0109, -6.9000e-03, -1.6680e-05, 32, 3, -8.1300e-04, 0.0, 80),
+  (-0.8, 17.98, 0.0126, -7.6875e-03, 2.1000e-05, 48, 3, -4.3800e-04, 0.0, 70),
+  (-0.3, 17.76, 0.0145, -6.8775e-03, 3.1590e-05, 48, 3, -8.8000e-05, 0.0, 58),
+]
+LOOP_LAT_ACCEL = 3.4   # TeslaMapCurveLatAccel on the car that day
+KPH = CV.KPH_TO_MS
+
+
+def loop_caps(near_2c8_enabled=None):
+  """None runs what ships."""
+  import openpilot.selfdrive.controls.lib.map_cruise as mc
+  saved = mc.MAP_CURVE_NEAR_2C8_ENABLED
+  if near_2c8_enabled is not None:
+    mc.MAP_CURVE_NEAR_2C8_ENABLED = near_2c8_enabled
+  try:
+    c = controller(lat_accel=LOOP_LAT_ACCEL)
+    out = []
+    for t, v, model_k, c2, c3, rng, health, csa_c2, csa_c3, csa_rng in LOOP_0308:
+      k = max(model_k, c._map_curvature(Nav(c2, c3, rng, health, csa_c2, csa_c3, csa_rng), v))
+      out.append((t, v, c._curve_speed(k)))
+    return out
+  finally:
+    mc.MAP_CURVE_NEAR_2C8_ENABLED = saved
+
+
+class TestInterchangeLoop0308:
+  """The ramp where the wheel let go. The steering asked 4.5 m/s^2 at 63 km/h because the cap
+  was still 61-66 km/h; the model only saw the loop tighten ~1 s out, and 0x2C8 -- which had seen it
+  2-3 s earlier -- was dropped because its range (32-52 m) never reached MAP_CURVE_NEAR."""
+
+  def test_the_model_alone_left_the_speed_the_loop_could_not_take(self):
+    caps = [cap for t, _, cap in loop_caps(near_2c8_enabled=False) if -3.5 <= t <= -1.5]
+    assert min(caps) > 58 * KPH   # 59-68; the loop needs ~52-54
+
+  def test_the_road_ahead_cubic_slows_for_it_in_time(self):
+    # The tight part (0.015-0.0165 1/m) at 3.4 m/s^2 is ~52-54 km/h. The cap has to be there with
+    # >= 3 s to go: from 72 km/h that is a comfortable -1.5 m/s^2, the closed-loop replay's -1.79 peak.
+    caps = loop_caps()
+    early = [cap for t, _, cap in caps if t <= -3.0 and cap > 0.0]
+    assert min(early) < 55 * KPH
+
+  def test_it_is_not_an_overreaction(self):
+    """The cubic overshoots the loop a little (0.023 at 48 m); never ask for less than 40 km/h."""
+    assert all(cap == 0.0 or cap > 40 * KPH for _, _, cap in loop_caps())
+
+  def test_nothing_changes_before_the_loop(self):
+    before = [(a[2], b[2]) for a, b in zip(loop_caps(False), loop_caps()) if a[0] <= -5.3]
+    assert all(abs(x - y) < 1e-6 or min(x, y) > 80 * KPH for x, y in before)

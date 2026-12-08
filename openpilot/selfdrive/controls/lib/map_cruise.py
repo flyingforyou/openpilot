@@ -246,6 +246,19 @@ CURVE_START_T = 0.5
 # to need it. This is a protection that did not have to fire, not one measured saving time.
 MAP_CURVE_NEAR = 60.0
 
+# ...except where the map's road-ahead cubic (0x2C8) is the tighter of the two inside MAP_CURVE_NEAR,
+# which is the one place the average above hides. 12/07 (0308 seg 7, an interchange loop at 63 km/h):
+# the model saw at most 0.011 1/m until ~1 s before the tight part (0.015-0.0165), so the cap held
+# 61-66 km/h, the steering asked 4.5 m/s^2 and -49.7 deg, and the EPAS dropped out with HIGH_ANGLE_REQ.
+# 0x2C8 had said 0.015-0.019 at 30-48 m two to three seconds earlier; its range there was 32-52 m, so
+# the MAP_CURVE_NEAR window never opened and it was thrown away. Over every log (1.5M frames), the frames
+# where the near map caps tighter than the model are 0.6% of the total; the load the car then actually
+# met at its own speed was a median 3.0 m/s^2, and under 2.0 (a needless slowdown) on 2.5% of them, at a
+# median 4.8 km/h. On tight city turns the cubic says little (median 0.09 of the real curvature), so
+# the model still owns those -- this only ever adds.
+MAP_CURVE_NEAR_2C8 = 20.0   # m; 5-35 all measured the same (needless 2.2-3.7%)
+MAP_CURVE_NEAR_2C8_ENABLED = True
+
 # The split sits between 45 and 50: 45 is as fast as city roads are posted here, and +10 on them
 # (MAX 55 on a 45 arterial, 2026-11-03) was too much for the driver. Halfway, so a 45 that arrives
 # as 45.0001 or 44.9999 after the m/s round trip lands on the same side either way.
@@ -461,7 +474,8 @@ class MapCruiseController:
     """
     if not self.use_map_curve:
       return 0.0
-    return max(self._cubic_curvature(nav.curvC2, nav.curvC3, nav.curvRange if nav.curvHealth > 0 else 0.0, v_ego),
+    near_2c8 = MAP_CURVE_NEAR_2C8 if MAP_CURVE_NEAR_2C8_ENABLED else MAP_CURVE_NEAR
+    return max(self._cubic_curvature(nav.curvC2, nav.curvC3, nav.curvRange if nav.curvHealth > 0 else 0.0, v_ego, near_2c8),
                # The curve-speed-assist cubic (0x2E8) describes the same road with longer reach: against
                # the curvature later steered it held r 0.42 at 150 m where 0x2C8 fell to 0.05. Replayed
                # over every drive since 10/31 at 3.4 m/s^2 it bound on 0.16% of engaged >54 km/h frames,
@@ -469,15 +483,16 @@ class MapCruiseController:
                self._cubic_curvature(nav.csaCurvC2, nav.csaCurvC3, nav.csaCurvRange, v_ego))
 
   @staticmethod
-  def _cubic_curvature(c2: float, c3: float, curv_range: float, v_ego: float) -> float:
+  def _cubic_curvature(c2: float, c3: float, curv_range: float, v_ego: float, near: float = None) -> float:
     if curv_range <= 0.0:
       return 0.0
+    near = MAP_CURVE_NEAR if near is None else near
     # Never read past what the message says it describes; beyond that the cubic is extrapolation.
     far = min(v_ego * CURVE_LOOKAHEAD_T, float(curv_range))
-    if far <= MAP_CURVE_NEAR:
+    if far <= near:
       return 0.0
     c2, c3 = float(c2), float(c3)
-    return max(abs(2.0 * c2 + 6.0 * c3 * MAP_CURVE_NEAR), abs(2.0 * c2 + 6.0 * c3 * far))
+    return max(abs(2.0 * c2 + 6.0 * c3 * near), abs(2.0 * c2 + 6.0 * c3 * far))
 
   def update(self, CS, v_ego: float, v_cruise_driver: float, curvature: float = 0.0) -> float:
     """Returns the cruise target in m/s, or 0.0 when the map has nothing to say.
