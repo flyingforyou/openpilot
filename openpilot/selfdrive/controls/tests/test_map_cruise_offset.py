@@ -334,11 +334,20 @@ class TestBaseLimitOutvoted:
     got = settle(c, 45, 70, nav=self._nav(40, 45, road_class=4))
     assert got == pytest.approx(45, abs=1.0), "a 5 mph lead is base doing its job"
 
-  def test_base_higher_than_the_others_is_untouched(self):
-    """The rule is one-directional: it only fires when base is the slow outlier."""
+  @pytest.mark.parametrize("sign, base, road_class", [(25, 30, 5), (25, 35, 5), (30, 35, 5), (35, 45, 4)])
+  def test_base_above_the_others_is_outvoted(self, sign, base, road_class):
+    """12/05 (02fa, 02fb): base one step over a 25/30 sign held the target at sign +10 for minutes."""
     c = make()
-    got = settle(c, 35, 70, nav=self._nav(45, 35, road_class=4))
-    assert got == pytest.approx(50, abs=1.0), "base still leads upward"
+    got = settle(c, sign, 70, nav=self._nav(base, sign, road_class=road_class))
+    assert got == pytest.approx(sign + 5, abs=1.0), f"a {sign} sign is +5, not base {base} +5"
+
+  def test_base_above_still_leads_when_the_others_disagree(self):
+    """Only an agreeing pair or more outvotes it: one source moving with base is a rise in progress."""
+    c = make()
+    nav = self._nav(35, 25, road_class=5)
+    nav.mppSpeedLimit = 35 * MPH
+    got = settle(c, 25, 70, nav=nav)
+    assert got == pytest.approx(40, abs=1.0)
 
   def test_never_on_a_ramp(self):
     """Off-ramp: base dropping first is the early warning, not a bad match. 539 of the observed

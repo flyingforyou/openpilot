@@ -185,6 +185,14 @@ CLASS_TOLERANCE = 1 * CV.MPH_TO_MS
 OUTVOTED_MARGIN = 15 * CV.MPH_TO_MS
 # ...and how closely those other sources have to agree with each other for their vote to count.
 SOURCE_AGREEMENT = 5 * CV.MPH_TO_MS
+# Base *above* agreeing others is outvoted too. It was left alone on the theory that it leads a rise,
+# and that is not what it mostly does: 12/05 (02fa seg 9-11, 02fb seg 2-5) on 25 and 30 mph streets
+# base read 30 and 35 while map, mpp and fused agreed on the sign, and the target sat at sign +10 for
+# minutes. Over every drive since 11/01: 453 episodes of base above agreeing others; in 191 (76 min,
+# median 14.5 s, up to 60 s) the others never followed, and with the others reading 25 base said
+# 30 or 35 33% of the time. Where it did lead a real rise (262, median 1.5 s) the rise is held for
+# RAISE_DWELL anyway. Any amount above counts: base is snapped to the sign's 5 mph grid.
+BASE_ABOVE_MARGIN = 2 * CV.MPH_TO_MS
 
 # Slowest the map is ever allowed to ask for. Below this it is the planner's stopping logic, the
 # lead car or the curve controller doing the work -- not a speed limit.
@@ -398,7 +406,7 @@ class MapCruiseController:
     base = float(nav.baseSpeedLimit)
     others = [float(v) for v in (nav.mapSpeedLimit, nav.mppSpeedLimit, nav.fusedSpeedLimit) if v > 0.0]
     if (base > 0.0 and not nav.rampType and len(others) >= 2
-        and min(others) - base > OUTVOTED_MARGIN
+        and (min(others) - base > OUTVOTED_MARGIN or base - max(others) > BASE_ABOVE_MARGIN)
         and max(others) - min(others) <= SOURCE_AGREEMENT):
       base = 0.0
 
