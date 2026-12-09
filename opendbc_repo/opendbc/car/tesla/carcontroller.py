@@ -338,8 +338,11 @@ class CarController(CarControllerBase):
         # shifts the target by the driver's torque instead of dropping lateral, and resumes from
         # the measured angle with a ramped rate limit
         angle_cmd = self.coop_steer.update(self.apply_angle_last, lat_active, CS, self.VM).steeringAngleDeg
-        if hw1_epas:
-          # the driver's shift is clipped too: past the envelope it would drop the wheel just the same
+        if hw1_epas and lat_active:
+          # the driver's shift is clipped too: past the envelope it would drop the wheel just the same.
+          # Only while steering: disengaged, the frame must echo the measured angle. Clipping it there
+          # (route 030c, 12/09: driver at 95 deg / 40 km/h, frame said 83) latched the EPAS in
+          # EAC_INHIBITED/HIGH_ANGLE_REQ until the car was power-cycled.
           angle_cmd = epas_envelope.clip_angle(angle_cmd, CS.out.vEgoRaw)
 
       if self.CP.carFingerprint in LEGACY_CARS:

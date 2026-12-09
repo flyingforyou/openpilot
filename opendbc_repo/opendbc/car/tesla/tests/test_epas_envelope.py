@@ -119,3 +119,42 @@ def test_wired_into_the_hw1_controller():
   assert src.index("epas_envelope.clip_angle(target_angle") < src.index("apply_steer_angle_limits_vm(target_angle")
   assert "epas_envelope.clip_angle(angle_cmd" in src
   assert DBC[CAR.TESLA_MODEL_X_HW1]
+
+
+def _sent_angles(lat_active, actual_deg, v_ego, frames=8):
+  from opendbc.car import structs
+  from opendbc.car.tesla.carstate import CarState
+  from opendbc.car.tesla.values import TeslaFlags
+  CP = CarInterface.get_params(CAR.TESLA_MODEL_X_HW1, gen_empty_fingerprint(), [], False, False, False)
+  CP.flags = int(CP.flags) | int(TeslaFlags.COOP_STEER)   # how the car runs (TeslaCoopSteer=1)
+  cc = CarController(DBC[CAR.TESLA_MODEL_X_HW1], CP)
+  CS = CarState(CP)
+  out = structs.CarState.new_message()
+  out.vEgoRaw = out.vEgo = v_ego
+  out.steeringAngleDeg = actual_deg
+  out.steeringTorque = -3.0
+  out.steeringPressed = True
+  CS.out = out.as_reader()
+  CC = structs.CarControl.new_message()
+  CC.latActive = CC.enabled = lat_active
+  CC.actuators.steeringAngleDeg = actual_deg
+  sent = []
+  for f in range(frames):
+    _, sends = cc.update(CC.as_reader(), CS, f * 10_000_000)
+    sent += [-(((d[0] & 0x7f) << 8 | d[1]) * 0.1 - 1638.35) for a, d, _ in sends if a == 0x488]
+  return sent
+
+
+def test_disengaged_frame_echoes_the_wheel_past_the_envelope():
+  """Route 030c (12/09): the driver turned to 95.6 deg at 40 km/h with openpilot off. The coop clip
+  sent 91 deg instead of the measured angle, and the EPAS latched EAC_INHIBITED (HIGH_ANGLE_REQ)
+  until the car was power-cycled -- 'Autosteer unavailable' for the whole commute."""
+  actual = 95.6
+  assert actual > epas_envelope.max_angle(40.3 * KPH)
+  sent = _sent_angles(False, actual, 40.3 * KPH)
+  assert sent and all(abs(a - actual) < 0.2 for a in sent)
+
+
+def test_engaged_frame_still_capped():
+  sent = _sent_angles(True, 95.6, 40.3 * KPH, frames=400)
+  assert max(abs(a) for a in sent) <= epas_envelope.max_angle(40.3 * KPH) + 0.1
