@@ -41,6 +41,12 @@ RADAR_TO_CAMERA = 1.52  # RADAR is ~ 1.5m ahead from center of mesh frame
 STOPPED_LEAD_COUNT_UP = 2           # evidence gained per frame while the pattern holds
 STOPPED_LEAD_COUNT_MAX = int(1.0 / DT_MDL)   # commit after ~0.5s of evidence (+2 per frame)
 STICKY_SELECTED_COUNT_MAX = int(2.0 / DT_MDL)
+# Pass B picks its candidate by position alone. The match score multiplies in how well the speeds
+# agree, so the worse vision misreads a stopped car's speed the lower its score -- on 006a seg 14
+# the model read a car standing 52 m ahead on a bend at 45-58 km/h, the radar track sat within 2 m
+# of the vision lead's distance and lateral position, and the score of 1e-8..1e-10 returned before
+# pass B ever ran. The lead went to vision alone at vision's speed, and the planner braked late.
+STOPPED_MATCH_BY_POSITION = True
 
 # Yaw compensation for the forward projection, from CarrotPilot. Turning the car makes a
 # stationary object appear to slide sideways at yaw_rate * dRel; these bound how much of that
@@ -357,8 +363,8 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
     pv = laplacian_pdf(t.vlead_for_matching(), lead.v[0], lead.vStd[0])
     return pd * py * pv, pd * py_wide * pv
 
-  first = second = extra = None
-  first_score = second_score = extra_score = -1e18
+  first = second = extra = stopped = None
+  first_score = second_score = extra_score = stopped_score = -1e18
   for t in tracks.values():
     s1, s2 = score_pair(t)
     t.score = s1
@@ -371,14 +377,20 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
       second, second_score = t, s1
     if s2 > extra_score:
       extra, extra_score = t, s2
+    # slower than vision says, by more than vision's own speed tolerance: the misread-stopped-car pattern
+    if STOPPED_MATCH_BY_POSITION and t.measured and float(t.vLead) < float(lead.v[0]) - vel_tol:
+      sp = laplacian_pdf(t.dRel, offset_vision_dist, lead.xStd[0]) * laplacian_pdf(t.yRel, -vision_y, lead.yStd[0] * 2.0)
+      if sp > stopped_score:
+        stopped, stopped_score = t, sp
 
-  if first is None or first_score < 1e-4:
+  scored = first is not None and first_score >= 1e-4
+  if not scored and (stopped is None or stopped_score < 1e-4):
     return None
 
   best = None
 
   # A) normal match
-  if dist_sane(first) and vel_sane(first):
+  if scored and dist_sane(first) and vel_sane(first):
     # A nearer track that vision also likes is usually the real lead; the far one is often a
     # return from beyond it that happened to score well.
     if (second is not None and vel_sane(second) and second.in_lane_prob > 0.3
@@ -395,20 +407,30 @@ def match_vision_to_track(v_ego: float, lead: capnp._DynamicStructReader, tracks
   # B) stopped car the vision model reads as moving: position agrees, speed does not. Committing
   # immediately would mean braking for any stationary clutter that lines up, so require the
   # pattern to hold -- or that we were already following this track.
-  if best is None and dist_sane(first) and y_sane(first, wide=True):
+  def stopped_evidence(c: Track) -> Track | None:
+    if c.selected_count > 0:
+      return c
+    if c.measured:
+      if update_counters:
+        c.is_stopped_car_count += STOPPED_LEAD_COUNT_UP
+      if c.is_stopped_car_count > STOPPED_LEAD_COUNT_MAX:
+        return c
+    return None
+
+  tried = None
+  if best is None and scored and dist_sane(first) and y_sane(first, wide=True):
     if (second is not None and second_score > 1e-5
         and dist_sane(second) and y_sane(second) and vel_sane(second)):
       best = second
-    elif first.selected_count > 0:
-      best = first
-    elif first.measured:
-      if update_counters:
-        first.is_stopped_car_count += STOPPED_LEAD_COUNT_UP
-      if first.is_stopped_car_count > STOPPED_LEAD_COUNT_MAX:
-        best = first
+    else:
+      best, tried = stopped_evidence(first), first
+  # the same test on the best-placed track that is slower than vision reads, when the speed-weighted
+  # ranking did not offer it (see STOPPED_MATCH_BY_POSITION)
+  if best is None and stopped is not None and stopped is not tried and dist_sane(stopped) and y_sane(stopped, wide=True):
+    best = stopped_evidence(stopped)
 
   # C) cut-in: wider lateral window, only when vision is confident and the object is not far off
-  if best is None and offset_vision_dist < 90.0 and lead_prob > 0.65:
+  if best is None and scored and offset_vision_dist < 90.0 and lead_prob > 0.65:
     if (extra is not None and extra_score > first_score
         and dist_sane(extra, wide=True) and vel_sane(extra) and y_sane(extra, wide=True)):
       best = extra
