@@ -14,7 +14,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.common.simple_kalman import KF1D
 from openpilot.selfdrive.controls.lib.cut_in import DEFAULT_HALF_WIDTH, VEHICLE_HALF_WIDTH, CutInDetector
 from openpilot.selfdrive.controls.lib.lane_change_guards import target_lane_lead
-from openpilot.selfdrive.controls.lib import stopped_ahead
+from openpilot.selfdrive.controls.lib import radar_on_path, stopped_ahead
 from openpilot.selfdrive.controls.lib.lead_ahead import LeadAhead
 from openpilot.selfdrive.controls.lib.radar_lead_hold import RADAR_LEAD_HOLD_DEFAULT_MS, LeadSpeedSlope, RadarLeadHold, path_curvature, radar_lead_accel
 
@@ -521,7 +521,8 @@ def get_RadarState_from_vision(lead_msg: capnp._DynamicStructReader, v_ego: floa
 def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capnp._DynamicStructReader,
              model_v_ego: float, low_speed_override: bool = True,
              update_counters: bool = True,
-             hold: RadarLeadHold | None = None, stopped_ahead_enabled: bool = False) -> dict[str, Any]:
+             hold: RadarLeadHold | None = None, stopped_ahead_enabled: bool = False,
+             on_path_enabled: bool = False) -> dict[str, Any]:
   # Determine leads, this is where the essential logic happens
   if len(tracks) > 0 and ready and lead_msg.prob > .5:
     track = match_vision_to_track(v_ego, lead_msg, tracks, update_counters)
@@ -549,6 +550,14 @@ def get_lead(v_ego: float, ready: bool, tracks: dict[int, Track], lead_msg: capn
                                    float(lead_msg.v[0]), tracks, update_counters)
     if stopped is not None and not (lead_dict['present'] and lead_dict.get('radar')):
       lead_dict = stopped.get_RadarState(lead_msg.prob)
+
+  # A moving car on the model's own path that the model's lead head does not report; see
+  # lib/radar_on_path.py. Only displaces a vision-only lead if it is clearly nearer.
+  if on_path_enabled and ready:
+    on_path = radar_on_path.update(v_ego, tracks, update_counters)
+    if on_path is not None and (not lead_dict['present'] or
+                                (not lead_dict.get('radar') and on_path.dRel < lead_dict['dRel'] - 5.0)):
+      lead_dict = on_path.get_RadarState(lead_msg.prob)
 
   if low_speed_override:
     low_speed_tracks = [c for c in tracks.values() if c.potential_low_speed_lead(v_ego)]
@@ -580,6 +589,7 @@ class RadarD:
     self.lead_ahead_enabled = False
     self.cut_in_enabled = True
     self.stopped_ahead_enabled = True
+    self.on_path_enabled = False
     # The yaw estimate is noisy frame to frame and it scales a correction applied out to 50m,
     # so it is smoothed before anything is projected with it.
     self.yaw_rate_filter = FirstOrderFilter(0.0, 0.20, DT_MDL)
@@ -620,6 +630,9 @@ class RadarD:
     self.lead_accel_slope = bool(self.params.get("LeadAccelSlope", return_default=True))
     self.cut_in_enabled = bool(self.params.get("TeslaCutInLead", return_default=True))
     self.stopped_ahead_enabled = bool(self.params.get("RadarStoppedAhead", return_default=True))
+    self.on_path_enabled = bool(self.params.get("RadarOnPath", return_default=True))
+    if radar_on_path.FORCE is not None:
+      self.on_path_enabled = radar_on_path.FORCE
     self.lead_ahead_enabled = bool(self.params.get("LeadAheadBrake", return_default=True))
     if not self.lead_ahead_enabled:
       self.lead_ahead.reset()
@@ -714,7 +727,8 @@ class RadarD:
     if len(leads_v3) > 1:
       lead_one = get_lead(self.v_ego, self.ready, self.tracks, leads_v3[0], model_v_ego,
                           low_speed_override=True, hold=self.lead_hold,
-                          stopped_ahead_enabled=self.stopped_ahead_enabled)
+                          stopped_ahead_enabled=self.stopped_ahead_enabled,
+                          on_path_enabled=self.on_path_enabled)
       # The hold only applies to the lead we follow; leadTwo stays purely vision-gated.
       self.lead_hold.observe(lead_one)
       # The car beyond the lead slowing means the lead is about to (lib/lead_ahead.py).

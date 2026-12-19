@@ -16,6 +16,7 @@ d=0.15 s / tau=0.10 s is the actuator response fitted by actuator_lag.py (RMS 0.
       "RADAR_DELAY": seconds (radard's vEgo alignment; default the log's CarParams.radarDelay)
       "rdd.<CONST>": value (a radard.py module constant)
       "rlh.<CONST>": value (a radar_lead_hold.py module constant, e.g. CURVE_HOLD_ENABLED)
+      "rop.<CONST>": value (a radar_on_path.py module constant, e.g. FORCE)
       "cf.<CONST>": value (a carrot_functions.py STOP_* constant)
       "mc.<CONST>": value (a map_cruise.py module constant)
       "sle.<CONST>": value (a stopped_lead_early.py module constant)
@@ -53,6 +54,9 @@ route, seg, T0, T1 = sys.argv[1], int(sys.argv[2]), float(sys.argv[3]), float(sy
 import os, json
 LOC = bool(os.environ.get('SIMLOC'))
 NOLEAD = bool(os.environ.get('SIMNOLEAD'))
+# SIMLEADPROB=<file.json>: {"frameId": [p_0s, p_2s, p_4s]} -- replace the model's leadsV3[*].prob before radard sees it,
+# e.g. with the output of an edited lead_prob head computed offline on the same frames
+LEADPROB = {int(k): [float(x) for x in v] for k, v in json.load(open(os.environ['SIMLEADPROB'])).items()} if os.environ.get('SIMLEADPROB') else None
 ENGAGED = bool(os.environ.get('SIMENGAGED'))
 # SIMWARMUP: seconds before T0 the sim car just follows the recording (planner running, state building)
 WARMUP = float(os.environ.get('SIMWARMUP', 3.0))
@@ -161,6 +165,9 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
     import openpilot.selfdrive.controls.lib.carrot_t_follow as _ctf
     if not hasattr(_ctf, '_defaults'): _ctf._defaults = {kk: getattr(_ctf, kk) for kk in dir(_ctf) if kk.isupper()}
     for k, v in _ctf._defaults.items(): setattr(_ctf, k, v)
+    import openpilot.selfdrive.controls.lib.radar_on_path as _rop
+    if not hasattr(_rop, '_defaults'): _rop._defaults = {kk: getattr(_rop, kk) for kk in dir(_rop) if kk.isupper()}
+    for k, v in _rop._defaults.items(): setattr(_rop, k, tuple(v) if isinstance(v, list) else v)
     import openpilot.selfdrive.controls.lib.radar_lead_hold as _rlh
     if not hasattr(_rlh, '_defaults'): _rlh._defaults = {kk: getattr(_rlh, kk) for kk in dir(_rlh) if kk.isupper()}
     for k, v in _rlh._defaults.items(): setattr(_rlh, k, v)
@@ -183,6 +190,7 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
         if k.startswith('tlg.'): setattr(_tlg, k[4:], v)
         if k.startswith('tah.'): setattr(_tah, k[4:], tuple(v) if isinstance(v, list) else v)
         if k.startswith('lah.'): setattr(_lah, k[4:], tuple(v) if isinstance(v, list) else v)
+        if k.startswith('rop.'): setattr(_rop, k[4:], tuple(v) if isinstance(v, list) else v)   # radar_on_path.py
         if k.startswith('rlh.'): setattr(_rlh, k[4:], v)   # radar_lead_hold.py, read when radard is built
         if k.startswith('rdd.'):
             import openpilot.selfdrive.controls.radard as _rdd
@@ -241,6 +249,10 @@ def run(mode, cap=0.0, credit_cap=False, ovr=None):
         if w == 'radarState': rec_rs = e.radarState
         if w in NEEDED or (rd is not None and w in ('radarTracks', 'deviceMotion')):
             sm.data[w] = getattr(e, w); sm.logMonoTime[w] = e.logMonoTime; sm.seen[w] = sm.alive[w] = True
+            if LEADPROB is not None and w == 'modelV2' and e.modelV2.frameId in LEADPROB:
+                mb = e.modelV2.as_builder(); pr = LEADPROB[e.modelV2.frameId]
+                for i, ld in enumerate(mb.leadsV3): ld.prob = pr[min(i, len(pr) - 1)]
+                sm.data[w] = mb.as_reader()
             if not hasattr(sm, 'recv_frame'): sm.recv_frame = {}
             sm.recv_frame[w] = sm.recv_frame.get(w, 0) + 1
         if rd is not None and w == 'modelV2' and 'radarTracks' in sm.data and 'selfdriveState' in sm.data and rec_cs is not None:

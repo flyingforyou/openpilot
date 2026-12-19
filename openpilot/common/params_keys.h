@@ -201,6 +201,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LeadModelPredict", {PERSISTENT, BOOL, "0"}},
     {"StoppedLeadEarly", {PERSISTENT, BOOL, "1"}},
     {"RadarStoppedAhead", {PERSISTENT, BOOL, "1"}},
+    {"RadarOnPath", {PERSISTENT, BOOL, "0"}},
     {"LaneChangeAccel", {PERSISTENT, BOOL, "1"}},
     {"TurnLoadGuard", {PERSISTENT, BOOL, "1"}},
     {"TurnAccelHold", {PERSISTENT, BOOL, "1"}},

@@ -58,7 +58,7 @@ QUIET_EVENTS = {'gasPressedOverride', 'steerOverride', 'pedalPressed', 'steerDis
                 'startupNoCar', 'startupNoFw', 'cruiseDisabled', 'wrongCarMode', 'trafficSignGreen', 'trafficSignChanged',
                 'trafficStopping', 'speedTooLow', 'driverDistracted1', 'promptDriverDistracted', 'preDriverDistracted',
                 'belowEngageSpeed', 'stockLkas', 'personalityChanged', 'audioPrompt', 'audioRefuse', 'calibrationIncomplete'}
-PARAMS = ('LaneCentering', 'LaneCenteringAim', 'LaneCenteringCurveHold', 'LaneChangeBoost', 'RadarStoppedAhead',
+PARAMS = ('LaneCentering', 'LaneCenteringAim', 'LaneCenteringCurveHold', 'LaneChangeBoost', 'RadarStoppedAhead', 'RadarOnPath',
           'LeadAheadBrake', 'ApproachCoast', 'LeadBrakeFollow', 'LeadAccelSlope', 'TeslaMapAutoSpeed', 'TeslaMapExitDecel',
           'StoppedLeadEarly', 'ComfortBrake', 'LongitudinalPersonality', 'RadarLeadHoldCm')
 STEER_ADDR = 0x488
